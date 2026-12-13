@@ -1,0 +1,43 @@
+name: Publish release v1.1.0
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/publish-release-v1.1.0.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      SRC_URL: https://files.catbox.moe/zjprl2.apk
+      EXPECTED_SHA256: 5a3ff5ee3ba414483bb4fd623fb5083918b5319a41c958500ff6d64c1401efa8
+      EXPECTED_SIZE: "1913931"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify PUBLIC APK
+        run: |
+          curl -fsSL --retry 3 -A "Mozilla/5.0" -o RollCallTrack.apk "$SRC_URL"
+          echo "$EXPECTED_SHA256  RollCallTrack.apk" | sha256sum -c -
+          test "$(stat -c %s RollCallTrack.apk)" = "$EXPECTED_SIZE"
+          sha256sum RollCallTrack.apk > RollCallTrack.apk.sha256
+          ls -l RollCallTrack.apk
+      - name: Create release
+        run: |
+          cat > notes.md <<'EOF'
+          # RollCallTrack v1.1.0
+
+          Pro upgrades: real-time background alerts for watchlist votes and STOCK Act trades, saved bill tracking, and one-tap CSV and PDF export.
+
+          - Free stays free: House and Senate votes, bills, members, STOCK Act filings and the FOIA helper, with no ads.
+          - Pro ($1.99/mo or $19.99/yr) unlocks the watchlist, trade alerts, background notifications, saved bills and exports. Subscribe at https://rollcalltrack.com/app
+          - Installs in place over v1.0.1 and v1.0.2 (same signing key, cert SHA-256 fb25dd7354ee11936d4be4a00a627b6de67da5425e14e76f25c7db72ee4a4ecd). If you are still on v1.0.0, uninstall it once first.
+
+          APK SHA-256: 5a3ff5ee3ba414483bb4fd623fb5083918b5319a41c958500ff6d64c1401efa8 (1,913,931 bytes)
+          EOF
+          sed -i 's/^          //' notes.md
+          gh release create v1.1.0 RollCallTrack.apk RollCallTrack.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target main \
+            --title "RollCallTrack v1.1.0" \
+            --notes-file notes.md --latest
