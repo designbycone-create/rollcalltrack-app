@@ -3,6 +3,7 @@ package com.rollcalltrack.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rollcalltrack.app.BuildConfig
 import com.rollcalltrack.app.billing.BillingConfig
 import com.rollcalltrack.app.billing.EntitlementClient
 import com.rollcalltrack.app.billing.EntitlementPolicy
@@ -13,6 +14,15 @@ import com.rollcalltrack.app.billing.StatusCheck
 import com.rollcalltrack.app.billing.isAppUserId
 import com.rollcalltrack.app.billing.isCheckoutEmail
 import com.rollcalltrack.app.billing.isCheckoutSessionId
+import com.rollcalltrack.app.updates.AppUpdateClient
+import com.rollcalltrack.app.updates.SUBSCRIBE_FAILURE
+import com.rollcalltrack.app.updates.SubscribeResult
+import com.rollcalltrack.app.updates.SubscribeSource
+import com.rollcalltrack.app.updates.UpdateCheckPolicy
+import com.rollcalltrack.app.updates.normalizeSubscribeEmail
+import com.rollcalltrack.app.updates.offerFor
+import com.rollcalltrack.app.updates.parseLatestRelease
+import com.rollcalltrack.app.updates.prepareSubscribe
 import com.rollcalltrack.app.data.Member
 import com.rollcalltrack.app.data.PartyFilter
 import com.rollcalltrack.app.data.RecordRepository
@@ -35,8 +45,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SecureStore(app)
     private val records = RecordRepository(app.cacheDir.resolve("feeds"))
     private val entitlements = EntitlementClient()
+    private val updates = AppUpdateClient()
     private val entitlementGate = Mutex()
     private val started = AtomicBoolean(false)
+    private val updateChecked = AtomicBoolean(false)
     private var hydrated = false
     private var awaitingCheckout = false
     private var pendingSessionId: String? = null
@@ -48,6 +60,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onForeground() {
         val first = started.compareAndSet(false, true)
+        if (first) checkForUpdate()
         viewModelScope.launch {
             val proNow = entitlementGate.withLock {
                 if (first) hydrate()
@@ -118,6 +131,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun selectPlan(plan: Plan) = _state.update { it.copy(plan = plan) }
 
     fun setProEmail(email: String) = _state.update { it.copy(proEmail = email.take(200)) }
+
+    fun setUpdateEmail(email: String) = _state.update {
+        it.copy(emailDraft = email.take(200), emailError = null, emailNotice = null)
+    }
+
+    fun setNewsletterOptIn(enabled: Boolean) = _state.update {
+        it.copy(newsletterOptIn = enabled, emailError = null, emailNotice = null)
+    }
+
+    fun skipOnboarding() {
+        _state.update { it.copy(showOnboarding = false, emailSubmitting = false, emailError = null) }
+        viewModelScope.launch(Dispatchers.IO) { store.markOnboardingEmailSeen() }
+    }
+
+    fun submitOnboardingEmail() = submitEmail(SubscribeSource.ONBOARDING)
+
+    fun submitSettingsEmail() = submitEmail(SubscribeSource.SETTINGS)
+
+    fun dismissUpdate() {
+        val code = _state.value.updateOffer?.versionCode ?: return
+        _state.update { it.copy(updateOffer = null) }
+        viewModelScope.launch(Dispatchers.IO) { store.dismissUpdate(code) }
+    }
 
     fun markCheckoutStarted() {
         awaitingCheckout = true
@@ -250,6 +286,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cached = withContext(Dispatchers.IO) { store.readEntitlement() }
         val email = withContext(Dispatchers.IO) { store.readCheckoutEmail().orEmpty() }
         val session = withContext(Dispatchers.IO) { store.readSessionId() }
+        val seenOnboarding = withContext(Dispatchers.IO) { store.hasSeenOnboardingEmail() }
+        val subscribed = withContext(Dispatchers.IO) { store.readSubscribedEmail().orEmpty() }
+        val newsletter = withContext(Dispatchers.IO) { store.readNewsletterOptIn() }
         if (session != null) pendingSessionId = session
         val optimistic = EntitlementPolicy.offlinePro(cached, System.currentTimeMillis())
         hydrated = true
@@ -260,6 +299,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 alertsEnabled = alerts,
                 isPro = optimistic,
                 proEmail = it.proEmail.ifBlank { email },
+                showOnboarding = !seenOnboarding && subscribed.isBlank(),
+                subscribedEmail = subscribed,
+                newsletterOptIn = newsletter,
+                emailDraft = subscribed,
             )
         }
     }
@@ -369,6 +412,112 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 errors = snapshot.errors,
                 unseen = unseen,
             )
+        }
+    }
+
+    private fun submitEmail(source: String) {
+        if (_state.value.emailSubmitting) return
+        val draft = _state.value.emailDraft
+        if (normalizeSubscribeEmail(draft) == null) {
+            _state.update { it.copy(emailError = "Enter a valid email address.", emailNotice = null) }
+            return
+        }
+        val request = prepareSubscribe(
+            rawEmail = draft,
+            appUserId = _state.value.userId,
+            appVersion = BuildConfig.VERSION_NAME,
+            newsletter = _state.value.newsletterOptIn,
+            source = source,
+        )
+        if (request == null) {
+            _state.update {
+                it.copy(emailError = "Still preparing this install. Try again in a moment.", emailNotice = null)
+            }
+            return
+        }
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    emailSubmitting = true,
+                    emailError = null,
+                    emailNotice = null,
+                    emailDraft = request.email,
+                )
+            }
+            val outcome = try {
+                withContext(Dispatchers.IO) { updates.subscribe(request) }
+            } catch (_: Exception) {
+                SubscribeResult.Failed(SUBSCRIBE_FAILURE)
+            }
+            when (outcome) {
+                SubscribeResult.Ok -> {
+                    withContext(Dispatchers.IO) { store.writeSubscription(request.email, request.newsletter) }
+                    _state.update { current ->
+                        val stillPrompt = source == SubscribeSource.ONBOARDING && current.showOnboarding
+                        current.copy(
+                            emailSubmitting = false,
+                            emailError = null,
+                            emailNotice = if (source == SubscribeSource.SETTINGS) "Saved." else null,
+                            subscribedEmail = request.email,
+                            newsletterOptIn = request.newsletter,
+                            emailDraft = request.email,
+                            showOnboarding = false,
+                            banner = if (stillPrompt) {
+                                if (request.newsletter) {
+                                    "We'll email you app updates and the weekly newsletter."
+                                } else {
+                                    "We'll email you when a new version is ready."
+                                }
+                            } else {
+                                current.banner
+                            },
+                        )
+                    }
+                }
+                is SubscribeResult.Failed -> {
+                    _state.update { current ->
+                        val showError = current.showOnboarding || source == SubscribeSource.SETTINGS
+                        current.copy(
+                            emailSubmitting = false,
+                            emailError = if (showError) outcome.message else current.emailError,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Once per process. A cached response newer than 6 hours is reused, and a failed fetch stays quiet. */
+    private fun checkForUpdate() {
+        if (!updateChecked.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val dismissed = withContext(Dispatchers.IO) { store.readDismissedUpdateCode() }
+            val cached = withContext(Dispatchers.IO) { store.readCachedLatest() }
+            val cachedRelease = cached?.second?.let(::parseLatestRelease)
+            val fresh = cached != null && !UpdateCheckPolicy.shouldFetch(cached.first, now)
+            val release = if (fresh) {
+                cachedRelease
+            } else {
+                val fetched = try {
+                    withContext(Dispatchers.IO) { updates.latest() }
+                } catch (_: Exception) {
+                    null
+                }
+                if (fetched != null && fetched.code == 200) {
+                    val parsed = parseLatestRelease(fetched.body)
+                    if (parsed != null) {
+                        withContext(Dispatchers.IO) { store.writeCachedLatest(now, fetched.body) }
+                        parsed
+                    } else {
+                        cachedRelease
+                    }
+                } else {
+                    cachedRelease
+                }
+            }
+            val offer = release?.let { offerFor(it, BuildConfig.VERSION_CODE, dismissed) }
+            _state.update { it.copy(updateOffer = offer) }
         }
     }
 }

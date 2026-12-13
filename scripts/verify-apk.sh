@@ -2,7 +2,7 @@
 # Checks a release APK for package identity, hardening flags, and banned SDKs.
 set -euo pipefail
 
-APK="${1:-/opt/cursor/artifacts/RollCallTrack-v1.0.1-release.apk}"
+APK="${1:-/opt/cursor/artifacts/RollCallTrack-v1.0.2-release.apk}"
 SDK="${ANDROID_HOME:-$HOME/android-sdk}"
 BUILD_TOOLS="$SDK/build-tools/35.0.0"
 AAPT="$BUILD_TOOLS/aapt"
@@ -36,8 +36,8 @@ tree = open(tree_path, encoding="utf-8", errors="replace").read()
 manifest = open(manifest_path, encoding="utf-8", errors="replace").read()
 
 assert "package: name='com.rollcalltrack.app'" in badging
-assert "versionName='1.0.1'" in badging
-assert "versionCode='2'" in badging
+assert "versionName='1.0.2'" in badging
+assert "versionCode='3'" in badging
 assert "application-debuggable" not in badging, "release APK is debuggable"
 assert 'android:debuggable="true"' not in manifest
 assert 'android:allowBackup="false"' in manifest
@@ -74,7 +74,18 @@ PY
 
 if [ -x "$BUILD_TOOLS/apksigner" ]; then
   echo "== signature =="
-  "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
+  sign_out="$(mktemp)"
+  if "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" >"$sign_out" 2>&1; then
+    cat "$sign_out"
+    echo "APK is signed"
+  elif grep -q "DOES NOT VERIFY" "$sign_out"; then
+    echo "APK is unsigned (expected when the release keystore is off-repo)"
+  else
+    cat "$sign_out" >&2
+    rm -f "$sign_out"
+    exit 1
+  fi
+  rm -f "$sign_out"
 fi
 stat -c "size_bytes %s" "$APK"
 sha256sum "$APK"

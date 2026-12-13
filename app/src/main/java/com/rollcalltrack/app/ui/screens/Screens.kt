@@ -307,6 +307,7 @@ fun MoreScreen(
     onTerms: () -> Unit,
     onMethodology: () -> Unit,
     onCopyId: () -> Unit,
+    emailUpdates: @Composable () -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -354,6 +355,10 @@ fun MoreScreen(
                     modifier = Modifier.clickable(role = Role.Button, onClick = onRestore).padding(vertical = 6.dp),
                 )
             }
+        }
+        item {
+            SectionLabel("Email updates")
+            emailUpdates()
         }
         item {
             MoreRow("Watchlist", "Saved reps and bills") { onWatchlist() }

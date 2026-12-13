@@ -31,9 +31,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rollcalltrack.app.billing.CheckoutLauncher
 import com.rollcalltrack.app.billing.Plan
+import com.rollcalltrack.app.updates.isAllowedDownloadUrl
 import com.rollcalltrack.app.data.sessionLine
 import com.rollcalltrack.app.ui.components.CivicBottomBar
 import com.rollcalltrack.app.ui.components.CivicHeader
+import com.rollcalltrack.app.ui.components.EmailUpdatesCard
+import com.rollcalltrack.app.ui.components.OnboardingEmailPrompt
+import com.rollcalltrack.app.ui.components.UpdateAvailableBanner
 import com.rollcalltrack.app.ui.components.UpgradeSheet
 import com.rollcalltrack.app.ui.screens.FoiaScreen
 import com.rollcalltrack.app.ui.screens.HomeScreen
@@ -76,8 +80,9 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
         congressToday(),
     )
     val showChrome = state.web == null
-    BackHandler(enabled = state.showUpgrade || state.searchOpen || state.watchOpen || state.web != null) {
+    BackHandler(enabled = state.showOnboarding || state.showUpgrade || state.searchOpen || state.watchOpen || state.web != null) {
         when {
+            state.showOnboarding -> vm.skipOnboarding()
             state.showUpgrade -> vm.dismissUpgrade()
             state.web != null -> vm.closeWeb()
             state.searchOpen -> vm.closeSearch()
@@ -97,6 +102,17 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
                             onQuery = vm::setSearchQuery,
                             onSearch = vm::openSearch,
                             onCloseSearch = vm::closeSearch,
+                        )
+                    }
+                    state.updateOffer?.let { offer ->
+                        UpdateAvailableBanner(
+                            label = offer.label,
+                            onOpen = {
+                                if (isAllowedDownloadUrl(offer.downloadUrl)) {
+                                    CheckoutLauncher.open(context, offer.downloadUrl)
+                                }
+                            },
+                            onDismiss = vm::dismissUpdate,
                         )
                     }
                     if (state.refreshing) {
@@ -165,6 +181,19 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
                                         vm.note("Device ID copied.")
                                     }
                                 },
+                                emailUpdates = {
+                                    EmailUpdatesCard(
+                                        email = state.emailDraft,
+                                        newsletter = state.newsletterOptIn,
+                                        subscribedEmail = state.subscribedEmail,
+                                        submitting = state.emailSubmitting,
+                                        error = state.emailError,
+                                        notice = state.emailNotice,
+                                        onEmail = vm::setUpdateEmail,
+                                        onNewsletter = vm::setNewsletterOptIn,
+                                        onSave = vm::submitSettingsEmail,
+                                    )
+                                },
                             )
                         }
                     }
@@ -174,6 +203,18 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
                         CivicBottomBar(state.tab, vm::selectTab)
                     }
                 }
+            }
+            if (state.showOnboarding) {
+                OnboardingEmailPrompt(
+                    email = state.emailDraft,
+                    newsletter = state.newsletterOptIn,
+                    submitting = state.emailSubmitting,
+                    error = state.emailError,
+                    onEmail = vm::setUpdateEmail,
+                    onNewsletter = vm::setNewsletterOptIn,
+                    onSubmit = vm::submitOnboardingEmail,
+                    onSkip = vm::skipOnboarding,
+                )
             }
             UpgradeSheet(
                 visible = state.showUpgrade,

@@ -20,6 +20,8 @@ The app is distributed as a signed APK from GitHub Releases. It does **not** use
 - Entitlement checks call `https://rollcalltrack.com/api/pro/status` with `app_user_id`, and optionally `email` and `session_id`. The JSON is `{ "active": boolean, "status": "none"|"active"|"trialing"|"past_due"|"canceled"|"incomplete", "plan"?, "updatedAt"?, "email"? }`. `active: true` unlocks Pro. Non-200 responses and HTML do not clear a cached Pro subscription (seven-day offline grace).
 - Settings › Pro and the paywall both restore by this device's id, or by the email used at Stripe Checkout. A successful restore saves that email and unlocks Pro.
 - Requests send `User-Agent: RollCallTrack-Android/<versionName>`.
+- **Update alerts:** first launch can ask once for an email. **Skip for now** stores `onboarding_email_seen` and the app stays fully usable. The weekly Congress & trades newsletter is a separate checkbox, off until the user turns it on. Submit is `POST /api/app/subscribe` (`source` `onboarding` or `settings`). Settings has the same card for anyone who skipped, and shows a saved address so the newsletter choice can be updated.
+- **In-app updates:** once per launch, at most every 6 hours, `GET /api/app/latest`. A newer `versionCode` that the user has not dismissed shows a banner. The download opens only when the URL starts with `https://rollcalltrack.com/` or `https://github.com/designbycone-create/rollcalltrack-app/`. A failed check stays quiet.
 - Release builds set `debuggable=false`, `allowBackup=false`, and `usesCleartextTraffic=false`, and are minified.
 
 ## Pro checkout
