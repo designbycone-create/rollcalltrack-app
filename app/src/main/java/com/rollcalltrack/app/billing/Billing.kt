@@ -260,6 +260,52 @@ class SecureStore(context: Context) {
         prefs.edit().putString(KEY_BASELINE, keys.joinToString("\n")).commit()
     }
 
+    fun hasSeenOnboardingEmail(): Boolean = prefs.getBoolean(KEY_ONBOARDING_SEEN, false)
+
+    fun markOnboardingEmailSeen() {
+        prefs.edit().putBoolean(KEY_ONBOARDING_SEEN, true).commit()
+    }
+
+    fun readSubscribedEmail(): String? =
+        prefs.getString(KEY_SUB_EMAIL, null)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
+    fun readNewsletterOptIn(): Boolean = prefs.getBoolean(KEY_NEWSLETTER, false)
+
+    fun writeSubscription(email: String, newsletter: Boolean) {
+        val clean = email.trim().lowercase()
+        if (clean.length !in 6..200 || clean.any { it.isWhitespace() } || !clean.contains('@')) return
+        prefs.edit()
+            .putString(KEY_SUB_EMAIL, clean)
+            .putBoolean(KEY_NEWSLETTER, newsletter)
+            .putBoolean(KEY_ONBOARDING_SEEN, true)
+            .commit()
+    }
+
+    fun readDismissedUpdateCode(): Int = prefs.getInt(KEY_DISMISSED_UPDATE, 0)
+
+    fun dismissUpdate(versionCode: Int) {
+        if (versionCode <= 0) return
+        val current = readDismissedUpdateCode()
+        if (versionCode > current) {
+            prefs.edit().putInt(KEY_DISMISSED_UPDATE, versionCode).commit()
+        }
+    }
+
+    fun readCachedLatest(): Pair<Long, String>? {
+        val at = prefs.getLong(KEY_UPDATE_CHECKED, 0L)
+        val body = prefs.getString(KEY_UPDATE_BODY, null)?.takeIf { it.isNotBlank() } ?: return null
+        if (at <= 0L) return null
+        return at to body
+    }
+
+    fun writeCachedLatest(checkedAtEpochMs: Long, body: String) {
+        if (checkedAtEpochMs <= 0L || body.isBlank()) return
+        prefs.edit()
+            .putLong(KEY_UPDATE_CHECKED, checkedAtEpochMs)
+            .putString(KEY_UPDATE_BODY, body.take(65_536))
+            .commit()
+    }
+
     companion object {
         private const val FILE = "rollcalltrack_secure"
         private const val KEY_USER = "app_user_id"
@@ -270,6 +316,13 @@ class SecureStore(context: Context) {
         private const val KEY_WATCH = "watchlist"
         private const val KEY_ALERTS = "alerts_enabled"
         private const val KEY_BASELINE = "alert_baseline"
+        const val ONBOARDING_EMAIL_SEEN = "onboarding_email_seen"
+        private const val KEY_ONBOARDING_SEEN = ONBOARDING_EMAIL_SEEN
+        private const val KEY_SUB_EMAIL = "subscribed_email"
+        private const val KEY_NEWSLETTER = "newsletter_opt_in"
+        private const val KEY_DISMISSED_UPDATE = "dismissed_update_version_code"
+        private const val KEY_UPDATE_CHECKED = "update_checked_at"
+        private const val KEY_UPDATE_BODY = "update_latest_json"
         private val USER_ID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
         private fun open(context: Context): SharedPreferences {
@@ -343,6 +396,38 @@ class HttpsClient {
             }
         }
         error("Too many redirects")
+    }
+
+    /**
+     * JSON POST. Redirects are not followed: a 3xx is returned as-is so the
+     * body is not dropped onto a different URL. Cleartext is refused.
+     */
+    fun postJson(url: String, json: String, userAgent: String): HttpResult {
+        if (!url.startsWith("https://")) error("Blocked non-https URL")
+        val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            connectTimeout = 12_000
+            readTimeout = 15_000
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json, text/plain")
+            setRequestProperty("User-Agent", userAgent)
+        }
+        try {
+            connection.outputStream.use { stream ->
+                stream.write(json.toByteArray(StandardCharsets.UTF_8))
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { reader ->
+                val text = reader.readText()
+                if (text.length > 65_536) text.substring(0, 65_536) else text
+            }.orEmpty()
+            return HttpResult(code, body)
+        } finally {
+            connection.disconnect()
+        }
     }
 }
 

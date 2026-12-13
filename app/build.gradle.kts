@@ -20,6 +20,10 @@ plugins {
 //
 // app_user_id is the install UUID from SecureStore. Optional email is the
 // address used at Stripe Checkout (checkout prefill and Restore Purchase).
+//
+// Direct installs also call, with User-Agent RollCallTrack-Android/{version}:
+//   POST https://rollcalltrack.com/api/app/subscribe
+//   GET  https://rollcalltrack.com/api/app/latest
 // ---------------------------------------------------------------------------
 
 android {
@@ -30,8 +34,8 @@ android {
         applicationId = "com.rollcalltrack.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         buildConfigField("String", "SITE_ORIGIN", "\"https://rollcalltrack.com\"")
 

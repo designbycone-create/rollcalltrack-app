@@ -2,6 +2,7 @@ package com.rollcalltrack.app.ui
 
 import com.rollcalltrack.app.billing.Plan
 import com.rollcalltrack.app.data.Chamber
+import com.rollcalltrack.app.updates.UpdateOffer
 import com.rollcalltrack.app.data.Member
 import com.rollcalltrack.app.data.PartyFilter
 import com.rollcalltrack.app.data.RollCall
@@ -46,6 +47,14 @@ data class UiState(
     val tradeSide: TradeSide = TradeSide.ALL,
     val tradeParty: PartyFilter = PartyFilter.ALL,
     val tradeQuery: String = "",
+    val showOnboarding: Boolean = false,
+    val emailDraft: String = "",
+    val newsletterOptIn: Boolean = false,
+    val subscribedEmail: String = "",
+    val emailSubmitting: Boolean = false,
+    val emailError: String? = null,
+    val emailNotice: String? = null,
+    val updateOffer: UpdateOffer? = null,
 ) {
     fun saved(key: String): Boolean = watchlist.any { it.key == key }
 
