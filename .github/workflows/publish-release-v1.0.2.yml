@@ -1,0 +1,44 @@
+name: Publish release v1.0.2
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/publish-release-v1.0.2.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      SRC_URL: https://files.catbox.moe/8p8gpp.apk
+      EXPECTED_SHA256: 4cd916c0979f0ad85f6b3a5c2331fb711d210b6a705ce7c46d9155514af79fda
+      EXPECTED_SIZE: "1747716"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify APK
+        run: |
+          curl -fsSL --retry 3 -o RollCallTrack.apk "$SRC_URL"
+          echo "$EXPECTED_SHA256  RollCallTrack.apk" | sha256sum -c -
+          test "$(stat -c %s RollCallTrack.apk)" = "$EXPECTED_SIZE"
+          sha256sum RollCallTrack.apk > RollCallTrack.apk.sha256
+          ls -l RollCallTrack.apk
+      - name: Create release
+        run: |
+          cat > notes.md <<'EOF'
+          # RollCallTrack v1.0.2
+
+          Optional email update alerts, a separate weekly newsletter opt-in, and an in-app update banner.
+
+          - First launch asks once for an email. **Skip for now** keeps the app fully usable and nothing is required.
+          - Update alerts and the weekly Congress and trades newsletter are separate checkboxes. You can change either later in Settings.
+          - The app checks https://rollcalltrack.com/api/app/latest and shows an Update available banner when a newer version is out.
+          - Installs in place over v1.0.1 (same signing key, cert SHA-256 fb25dd7354ee11936d4be4a00a627b6de67da5425e14e76f25c7db72ee4a4ecd). If you are still on v1.0.0, uninstall it once first.
+
+          APK SHA-256: 4cd916c0979f0ad85f6b3a5c2331fb711d210b6a705ce7c46d9155514af79fda (1,747,716 bytes)
+          EOF
+          sed -i 's/^          //' notes.md
+          gh release create v1.0.2 RollCallTrack.apk RollCallTrack.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target main \
+            --title "RollCallTrack v1.0.2" \
+            --notes-file notes.md --latest
