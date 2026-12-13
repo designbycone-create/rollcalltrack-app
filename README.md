@@ -64,7 +64,7 @@ export ANDROID_HOME="$HOME/android-sdk"   # or your SDK path
 ./gradlew testDebugUnitTest lintDebug assembleRelease
 ```
 
-The release APK is `app/build/outputs/apk/release/app-release.apk` when `keystore.properties` is present. CI (`.github/workflows/android.yml`) runs unit tests and debug lint. It does not sign a release, because the keystore is not in the repo.
+The release APK is `app/build/outputs/apk/release/app-release.apk` when `keystore.properties` is present. CI (`.github/workflows/android.yml`) installs Android platform 35 on the runner, then runs unit tests and debug lint. It does not sign a release, because the keystore is not in the repo.
 
 `scripts/verify-apk.sh` checks package name, `debuggable`, `allowBackup`, cleartext, the absence of AdMob / Play Billing / `ca-pub-` markers, and prints the SHA-256.
 
