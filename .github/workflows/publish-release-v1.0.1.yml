@@ -1,0 +1,43 @@
+name: Publish release v1.0.1
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/publish-release-v1.0.1.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      SRC_URL: https://files.catbox.moe/p6vg1a.apk
+      EXPECTED_SHA256: a909c6824103b332e87d614e154aebd7d702a1fb57b75b4e1a587b1a9c71fb64
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify APK
+        run: |
+          curl -fsSL --retry 3 -o RollCallTrack.apk "$SRC_URL"
+          echo "$EXPECTED_SHA256  RollCallTrack.apk" | sha256sum -c -
+          sha256sum RollCallTrack.apk > RollCallTrack.apk.sha256
+          ls -l RollCallTrack.apk
+      - name: Create release
+        run: |
+          cat RELEASE_NOTES_v1.0.1.md > notes.md
+          cat >> notes.md <<'EOF'
+
+          ## Pro pricing and activation
+          - Live Stripe Checkout: **$1.99/month** or **$19.99/year**.
+          - Deep-link Pro activation: after paying, tap Open RollCallTrack App and Pro unlocks automatically.
+          - Restore Purchase by the email used at Stripe Checkout.
+
+          ## Important: uninstall v1.0.0 once
+          v1.0.1 is signed with a new permanent release signing key (cert SHA-256 `fb25dd7354ee11936d4be4a00a627b6de67da5425e14e76f25c7db72ee4a4ecd`). If you installed v1.0.0, uninstall it once before installing v1.0.1. Every later update will upgrade in place.
+
+          APK SHA-256: `a909c6824103b332e87d614e154aebd7d702a1fb57b75b4e1a587b1a9c71fb64` (1,731,332 bytes)
+          EOF
+          sed -i 's/^          //' notes.md || true
+          gh release create v1.0.1 RollCallTrack.apk RollCallTrack.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target main \
+            --title "RollCallTrack v1.0.1" \
+            --notes-file notes.md --latest
