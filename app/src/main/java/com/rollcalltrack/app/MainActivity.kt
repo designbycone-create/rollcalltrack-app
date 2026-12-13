@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.rollcalltrack.app.billing.parseProActivation
 import com.rollcalltrack.app.ui.IncomingLink
 import com.rollcalltrack.app.ui.RollCallApp
 
@@ -32,9 +33,15 @@ class MainActivity : ComponentActivity() {
         incoming = intent.toLink()
     }
 
+    /**
+     * Welcome-page return: rollcalltrack://pro/activate?session_id=cs_...
+     * session_id is kept when it looks like a Checkout session; the link
+     * still counts without one so Pro can be verified by app_user_id.
+     */
     private fun Intent.toLink(): IncomingLink? {
-        val data = data?.toString() ?: return null
+        val raw = data?.toString() ?: return null
         if (action != Intent.ACTION_VIEW) return null
-        return IncomingLink(data, System.nanoTime())
+        val activation = parseProActivation(raw) ?: return null
+        return IncomingLink(url = raw, sessionId = activation.sessionId, nonce = System.nanoTime())
     }
 }

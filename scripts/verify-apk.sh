@@ -2,7 +2,7 @@
 # Checks a release APK for package identity, hardening flags, and banned SDKs.
 set -euo pipefail
 
-APK="${1:-/opt/cursor/artifacts/RollCallTrack-v1.0.0-release.apk}"
+APK="${1:-/opt/cursor/artifacts/RollCallTrack-v1.0.1-release.apk}"
 SDK="${ANDROID_HOME:-$HOME/android-sdk}"
 BUILD_TOOLS="$SDK/build-tools/35.0.0"
 AAPT="$BUILD_TOOLS/aapt"
@@ -36,13 +36,16 @@ tree = open(tree_path, encoding="utf-8", errors="replace").read()
 manifest = open(manifest_path, encoding="utf-8", errors="replace").read()
 
 assert "package: name='com.rollcalltrack.app'" in badging
-assert "versionName='1.0.0'" in badging
+assert "versionName='1.0.1'" in badging
+assert "versionCode='2'" in badging
 assert "application-debuggable" not in badging, "release APK is debuggable"
 assert 'android:debuggable="true"' not in manifest
 assert 'android:allowBackup="false"' in manifest
 assert 'android:usesCleartextTraffic="false"' in manifest
 assert 'package="com.rollcalltrack.app"' in manifest
-assert 'android:scheme="rc-pending"' in manifest or 'android:scheme="rctrack"' in manifest
+assert 'android:scheme="rollcalltrack"' in manifest
+assert 'android:host="pro"' in manifest
+assert 'android:path="/activate"' in manifest
 assert "usesCleartextTraffic" in tree and "=false" in tree.split("usesCleartextTraffic", 1)[1][:80]
 assert "allowBackup" in tree and "=false" in tree.split("allowBackup", 1)[1][:40]
 

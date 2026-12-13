@@ -7,31 +7,19 @@ plugins {
 }
 
 // ---------------------------------------------------------------------------
-// Roll Call Track billing configuration
+// Roll Call Track billing
 //
-// This app does not use Google Play Billing. Pro checkout is a RevenueCat
-// Web Purchase Link (Stripe is the gateway) opened in Chrome Custom Tabs.
+// Pro checkout is live Stripe Checkout on the rollcalltrack.com Worker,
+// opened in Chrome Custom Tabs. This app does not use Google Play Billing,
+// AdMob, or an AdSense SDK, and it does not ship a payment secret.
 //
-// Before distributing a build that can take payment:
-//   1. Attach Stripe to the RevenueCat Billing config. Do not leave a
-//      claimable sandbox as the live gateway.
-//   2. Create products at $1.99/month and $19.99/year, an offering, and an
-//      entitlement the site calls "adfree" (Pro in the app).
-//   3. Create a PRODUCTION Web Purchase Link under Funnels → Purchase Links.
-//   4. Replace WEB_PURCHASE_TOKEN below with that production token only.
-//      Never paste a sandbox token. The app refuses to open checkout when
-//      the placeholder is still set, or when the token contains "sandbox".
-//   5. Copy the Redemption Links custom URL scheme from the web config and
-//      set revenueCatRedemptionScheme / REDEMPTION_SCHEME (example shape:
-//      rc-3fbf200a7c). It must match AndroidManifest scheme placeholder.
-//   6. Optionally set MONTHLY_PACKAGE_ID and ANNUAL_PACKAGE_ID to the
-//      offering package identifiers (often $rc_monthly and $rc_annual) so
-//      checkout skips the hosted package picker.
+//   Monthly  GET https://rollcalltrack.com/pro/checkout?plan=monthly&app_user_id=
+//   Yearly   GET https://rollcalltrack.com/pro/checkout?plan=yearly&app_user_id=
+//   Status   GET https://rollcalltrack.com/api/pro/status?app_user_id=&email=&session_id=
+//   Return   rollcalltrack://pro/activate?session_id=cs_...
 //
-// The entitlement check is https://rollcalltrack.com/api/entitlement
-// (override ENTITLEMENT_URL). The app sends app_uid and, when a redemption
-// link is opened, redemption_token and redeem_url. No RevenueCat secret key
-// is shipped in the APK. See BillingConfig.kt and README.md.
+// app_user_id is the install UUID from SecureStore. Optional email is the
+// address used at Stripe Checkout (checkout prefill and Restore Purchase).
 // ---------------------------------------------------------------------------
 
 android {
@@ -42,28 +30,10 @@ android {
         applicationId = "com.rollcalltrack.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
-
-        // RevenueCat dashboard → Web config → Redemption Links → custom scheme.
-        // Placeholder until the live scheme is copied. Lowercase, no spaces.
-        manifestPlaceholders["revenueCatRedemptionScheme"] = "rc-pending"
+        versionCode = 2
+        versionName = "1.0.1"
 
         buildConfigField("String", "SITE_ORIGIN", "\"https://rollcalltrack.com\"")
-        buildConfigField(
-            "String",
-            "ENTITLEMENT_URL",
-            "\"https://rollcalltrack.com/api/entitlement\"",
-        )
-        buildConfigField(
-            "String",
-            "WEB_PURCHASE_TOKEN",
-            "\"REPLACE_WITH_REVENUECAT_WEB_PURCHASE_LINK_TOKEN\"",
-        )
-        buildConfigField("String", "REDEMPTION_SCHEME", "\"rc-pending\"")
-        // Leave blank until they match the live offering. "$" must be escaped.
-        buildConfigField("String", "MONTHLY_PACKAGE_ID", "\"\"")
-        buildConfigField("String", "ANNUAL_PACKAGE_ID", "\"\"")
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")

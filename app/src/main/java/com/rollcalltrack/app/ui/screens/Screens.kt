@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rollcalltrack.app.R
 import com.rollcalltrack.app.billing.BillingConfig
+import com.rollcalltrack.app.ui.components.ReceiptEmailField
 import com.rollcalltrack.app.data.Member
 import com.rollcalltrack.app.data.PartyFilter
 import com.rollcalltrack.app.data.RollCall
@@ -299,6 +300,7 @@ fun MoreScreen(
     state: UiState,
     onUpgrade: () -> Unit,
     onRestore: () -> Unit,
+    onProEmail: (String) -> Unit,
     onWatchlist: () -> Unit,
     onAbout: () -> Unit,
     onPrivacy: () -> Unit,
@@ -336,7 +338,15 @@ fun MoreScreen(
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Restore with this device, or the email on your Stripe receipt.",
+                    color = Civic.Muted,
+                    fontSize = 13.sp,
+                )
                 Spacer(Modifier.height(8.dp))
+                ReceiptEmailField(state.proEmail, onProEmail)
+                Spacer(Modifier.height(4.dp))
                 Text(
                     "Restore purchase",
                     color = Civic.Navy,
