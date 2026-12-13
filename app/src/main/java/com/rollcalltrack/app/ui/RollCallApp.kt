@@ -1,7 +1,12 @@
 package com.rollcalltrack.app.ui
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -17,6 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -24,15 +32,27 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.rollcalltrack.app.BuildConfig
+import com.rollcalltrack.app.alerts.AlertNotifier
 import com.rollcalltrack.app.billing.CheckoutLauncher
 import com.rollcalltrack.app.billing.Plan
-import com.rollcalltrack.app.updates.isAllowedDownloadUrl
+import com.rollcalltrack.app.data.ExportFormat
+import com.rollcalltrack.app.data.ExportTable
+import com.rollcalltrack.app.data.filterTrades
+import com.rollcalltrack.app.data.isBillUrl
+import com.rollcalltrack.app.data.membersExport
 import com.rollcalltrack.app.data.sessionLine
+import com.rollcalltrack.app.data.tradesExport
+import com.rollcalltrack.app.data.trackingExport
+import com.rollcalltrack.app.data.votesExport
+import com.rollcalltrack.app.export.ExportFiles
+import com.rollcalltrack.app.updates.isAllowedDownloadUrl
 import com.rollcalltrack.app.ui.components.CivicBottomBar
 import com.rollcalltrack.app.ui.components.CivicHeader
 import com.rollcalltrack.app.ui.components.EmailUpdatesCard
@@ -51,8 +71,17 @@ import com.rollcalltrack.app.ui.theme.Civic
 import com.rollcalltrack.app.ui.theme.RollCallTheme
 import com.rollcalltrack.app.web.SiteWebView
 import java.net.URLEncoder
+import java.time.LocalDate
+import java.time.ZoneId
 
-data class IncomingLink(val url: String, val sessionId: String?, val nonce: Long)
+data class IncomingLink(
+    val url: String,
+    val sessionId: String?,
+    val nonce: Long,
+    val openItemUrl: String? = null,
+    val openItemTitle: String = "",
+    val openAlerts: Boolean = false,
+)
 
 @Composable
 fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
@@ -70,10 +99,98 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
     }
     LaunchedEffect(incoming?.nonce) {
         val link = incoming ?: return@LaunchedEffect
-        vm.onActivation(link)
+        when {
+            link.openAlerts -> vm.openWatchlist()
+            !link.openItemUrl.isNullOrBlank() -> vm.openWeb(link.openItemUrl, link.openItemTitle.ifBlank { "Record" })
+            else -> vm.onActivation(link)
+        }
     }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    var pendingTest by remember { mutableStateOf(false) }
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted) {
+            pendingTest = false
+            vm.note("Allow notifications to turn on alerts.")
+        } else if (pendingTest) {
+            pendingTest = false
+            AlertNotifier.postTest(context)
+            vm.note("Test notification sent.")
+        } else {
+            vm.setAlertsEnabled(true)
+        }
+    }
+    fun notificationsAllowed(): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+    fun enableAlerts() {
+        if (!state.isPro) {
+            vm.openUpgrade("Real-time background notifications are part of Pro.")
+            return
+        }
+        if (state.alertsEnabled) {
+            vm.setAlertsEnabled(false)
+            return
+        }
+        if (!notificationsAllowed()) {
+            pendingTest = false
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            vm.setAlertsEnabled(true)
+        }
+    }
+    fun sendTestNotification() {
+        if (!state.isPro) {
+            vm.openUpgrade("Real-time background notifications are part of Pro.")
+            return
+        }
+        if (!notificationsAllowed()) {
+            pendingTest = true
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            AlertNotifier.postTest(context)
+            vm.note("Test notification sent.")
+        }
+    }
+    fun deliver(table: ExportTable, format: ExportFormat) {
+        try {
+            when (format) {
+                ExportFormat.CSV -> ExportFiles.shareCsv(context, table)
+                ExportFormat.PDF -> ExportFiles.sharePdf(context, table)
+            }
+        } catch (_: Exception) {
+            vm.note("Couldn't open the share sheet.")
+        }
+    }
+    fun requireExport(block: () -> Unit) {
+        if (!state.isPro) vm.openUpgrade("CSV and PDF export are part of Pro.") else block()
+    }
+    fun exportStamp(): String = LocalDate.now(ZoneId.of("America/New_York")).toString()
+    fun exportVotesView(format: ExportFormat) = requireExport {
+        val stamp = exportStamp()
+        val table = when (state.pill) {
+            VotesPill.House -> votesExport(state.house, "House", stamp)
+            VotesPill.Senate -> votesExport(state.senate, "Senate", stamp)
+            VotesPill.Bills -> votesExport(billRows(state), "Bills", stamp)
+            VotesPill.Trades -> tradesExport(
+                filterTrades(state.trades, state.tradeSide, state.tradeParty, state.tradeQuery),
+                stamp,
+            )
+        }
+        deliver(table, format)
+    }
+    fun exportMembers(format: ExportFormat) = requireExport {
+        deliver(membersExport(state.members, exportStamp()), format)
+    }
+    fun exportTracking(format: ExportFormat) = requireExport {
+        deliver(trackingExport(state.watchlist, state.savedBills, exportStamp()), format)
+    }
     val session = sessionLine(
         headerChamber(state).first,
         headerChamber(state).second,
@@ -102,6 +219,7 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
                             onQuery = vm::setSearchQuery,
                             onSearch = vm::openSearch,
                             onCloseSearch = vm::closeSearch,
+                            onTracking = vm::openWatchlist,
                         )
                     }
                     state.updateOffer?.let { offer ->
@@ -136,11 +254,25 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
                         state.web != null -> SiteWebView(
                             url = state.web!!.url,
                             title = state.web!!.title,
-                            saved = state.saved(state.web!!.url),
+                            saved = state.tracks(state.web!!.url),
                             onBack = vm::closeWeb,
-                            onSave = { vm.togglePage(state.web!!.url, state.web!!.title) },
+                            onSave = {
+                                val dest = state.web ?: return@SiteWebView
+                                if (isBillUrl(dest.url)) vm.saveBillPage(dest.url, dest.title)
+                                else vm.togglePage(dest.url, dest.title)
+                            },
                         )
-                        state.watchOpen -> WatchScreen(state.watchlist, { vm.openWeb(it.url, it.title) }, vm::removeWatch)
+                        state.watchOpen -> WatchScreen(
+                            isPro = state.isPro,
+                            items = state.watchlist,
+                            bills = state.savedBills,
+                            onOpen = vm::openWeb,
+                            onRemove = vm::removeWatch,
+                            onRemoveBill = vm::removeBill,
+                            onUpgrade = { vm.openUpgrade("Saved bills and the watchlist are part of Pro.") },
+                            onExportCsv = { exportTracking(ExportFormat.CSV) },
+                            onExportPdf = { exportTracking(ExportFormat.PDF) },
+                        )
                         state.searchOpen -> SearchScreen(
                             state,
                             onOpen = vm::openWeb,
@@ -150,7 +282,14 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
                             },
                         )
                         else -> when (state.tab) {
-                            MainTab.Home -> HomeScreen(state, vm::openWeb, vm::toggleVote)
+                            MainTab.Home -> HomeScreen(
+                                state = state,
+                                onOpen = vm::openWeb,
+                                onSave = vm::toggleVote,
+                                onTracking = vm::openWatchlist,
+                                onAlerts = { vm.selectTab(MainTab.More) },
+                                onExport = { vm.selectTab(MainTab.Votes) },
+                            )
                             MainTab.Votes -> VotesScreen(
                                 state = state,
                                 onPill = vm::selectPill,
@@ -160,10 +299,19 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
                                 onTradeSide = vm::setTradeSide,
                                 onTradeParty = vm::setTradeParty,
                                 onTradeQuery = vm::setTradeQuery,
-                                onToggleAlerts = vm::toggleAlerts,
+                                onToggleAlerts = { enableAlerts() },
                                 onSeeTrades = { vm.selectPill(VotesPill.Trades) },
+                                onSaveBill = vm::toggleBill,
+                                onExportCsv = { exportVotesView(ExportFormat.CSV) },
+                                onExportPdf = { exportVotesView(ExportFormat.PDF) },
                             )
-                            MainTab.Members -> MembersScreen(state, vm::openWeb, vm::toggleMember)
+                            MainTab.Members -> MembersScreen(
+                                state = state,
+                                onOpen = vm::openWeb,
+                                onSave = vm::toggleMember,
+                                onExportCsv = { exportMembers(ExportFormat.CSV) },
+                                onExportPdf = { exportMembers(ExportFormat.PDF) },
+                            )
                             MainTab.Foia -> FoiaScreen { vm.openWeb(site("/foia"), "FOIA") }
                             MainTab.More -> MoreScreen(
                                 state = state,
@@ -180,6 +328,12 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
                                         clipboard.setText(AnnotatedString(state.userId))
                                         vm.note("Device ID copied.")
                                     }
+                                },
+                                onToggleAlerts = { enableAlerts() },
+                                onTestNotification = { sendTestNotification() },
+                                onExport = {
+                                    if (!state.isPro) vm.openUpgrade("CSV and PDF export are part of Pro.")
+                                    else vm.selectTab(MainTab.Votes)
                                 },
                                 emailUpdates = {
                                     EmailUpdatesCard(
@@ -236,6 +390,7 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
 }
 
 private fun openCheckout(vm: AppViewModel, context: Context, plan: Plan) {
+    if (BuildConfig.PRO_PREUNLOCKED) return
     val url = vm.checkoutUrl(plan)
     if (url == null) {
         vm.note("Checkout needs a moment. Try again.")

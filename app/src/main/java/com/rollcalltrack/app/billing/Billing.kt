@@ -6,8 +6,11 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.rollcalltrack.app.BuildConfig
+import com.rollcalltrack.app.data.SavedBill
 import com.rollcalltrack.app.data.WatchItem
+import com.rollcalltrack.app.data.decodeBills
 import com.rollcalltrack.app.data.decodeWatch
+import com.rollcalltrack.app.data.encodeBills
 import com.rollcalltrack.app.data.encodeWatch
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -244,6 +247,12 @@ class SecureStore(context: Context) {
         prefs.edit().putString(KEY_WATCH, encodeWatch(items)).commit()
     }
 
+    fun readSavedBills(): List<SavedBill> = decodeBills(prefs.getString(KEY_BILLS, "").orEmpty())
+
+    fun writeSavedBills(items: List<SavedBill>) {
+        prefs.edit().putString(KEY_BILLS, encodeBills(items)).commit()
+    }
+
     fun alertsEnabled(): Boolean = prefs.getBoolean(KEY_ALERTS, false)
 
     fun setAlertsEnabled(enabled: Boolean) {
@@ -258,6 +267,16 @@ class SecureStore(context: Context) {
 
     fun writeBaseline(keys: Set<String>) {
         prefs.edit().putString(KEY_BASELINE, keys.joinToString("\n")).commit()
+    }
+
+    fun readVoteBaseline(): Set<String> {
+        val raw = prefs.getString(KEY_VOTE_BASELINE, "").orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return raw.lineSequence().filter { it.isNotBlank() }.toSet()
+    }
+
+    fun writeVoteBaseline(keys: Set<String>) {
+        prefs.edit().putString(KEY_VOTE_BASELINE, keys.joinToString("\n")).commit()
     }
 
     fun hasSeenOnboardingEmail(): Boolean = prefs.getBoolean(KEY_ONBOARDING_SEEN, false)
@@ -314,8 +333,10 @@ class SecureStore(context: Context) {
         private const val KEY_EMAIL = "checkout_email"
         private const val KEY_SESSION = "checkout_session_id"
         private const val KEY_WATCH = "watchlist"
+        private const val KEY_BILLS = "saved_bills"
         private const val KEY_ALERTS = "alerts_enabled"
         private const val KEY_BASELINE = "alert_baseline"
+        private const val KEY_VOTE_BASELINE = "alert_vote_baseline"
         const val ONBOARDING_EMAIL_SEEN = "onboarding_email_seen"
         private const val KEY_ONBOARDING_SEEN = ONBOARDING_EMAIL_SEEN
         private const val KEY_SUB_EMAIL = "subscribed_email"

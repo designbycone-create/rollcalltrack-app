@@ -33,8 +33,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rollcalltrack.app.BuildConfig
 import com.rollcalltrack.app.R
 import com.rollcalltrack.app.billing.BillingConfig
+import com.rollcalltrack.app.data.SavedBill
+import com.rollcalltrack.app.data.billKey
+import com.rollcalltrack.app.ui.components.ProMark
 import com.rollcalltrack.app.ui.components.ReceiptEmailField
 import com.rollcalltrack.app.data.Member
 import com.rollcalltrack.app.data.PartyFilter
@@ -60,9 +64,20 @@ import com.rollcalltrack.app.ui.theme.Civic
 import com.rollcalltrack.app.ui.theme.SerifTitle
 
 @Composable
-fun HomeScreen(state: UiState, onOpen: (String, String) -> Unit, onSave: (RollCall) -> Unit) {
+fun HomeScreen(
+    state: UiState,
+    onOpen: (String, String) -> Unit,
+    onSave: (RollCall) -> Unit,
+    onTracking: () -> Unit,
+    onAlerts: () -> Unit,
+    onExport: () -> Unit,
+) {
     val featured = state.senate.firstOrNull() ?: state.house.firstOrNull()
     LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            SectionLabel("Tracking")
+            TrackingStrip(state.isPro, onTracking, onAlerts, onExport)
+        }
         item {
             SectionLabel("The record")
             if (featured != null) {
@@ -101,13 +116,29 @@ fun VotesScreen(
     onTradeQuery: (String) -> Unit,
     onToggleAlerts: () -> Unit,
     onSeeTrades: () -> Unit,
+    onSaveBill: (RollCall) -> Unit,
+    onExportCsv: () -> Unit,
+    onExportPdf: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         com.rollcalltrack.app.ui.components.FilterPills(state.pill, onPill)
-        when (state.pill) {
-            VotesPill.Trades -> TradesList(state, onOpen, onSaveMember, onTradeSide, onTradeParty, onTradeQuery, onToggleAlerts)
-            VotesPill.Bills -> BillList(state, onOpen, onSaveVote)
-            else -> RollList(state, onOpen, onSaveVote, onSeeTrades)
+        ExportActions(state.isPro, onExportCsv, onExportPdf)
+        Text(
+            if (state.pill == VotesPill.Trades) {
+                "Exports the filings below, including the filters that are on."
+            } else {
+                "Exports the list below."
+            },
+            color = Civic.Faint,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+        )
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (state.pill) {
+                VotesPill.Trades -> TradesList(state, onOpen, onSaveMember, onTradeSide, onTradeParty, onTradeQuery, onToggleAlerts)
+                VotesPill.Bills -> BillList(state, onOpen, onSaveBill)
+                else -> RollList(state, onOpen, onSaveVote, onSeeTrades)
+            }
         }
     }
 }
@@ -148,12 +179,13 @@ private fun RollList(
 }
 
 @Composable
-private fun BillList(state: UiState, onOpen: (String, String) -> Unit, onSave: (RollCall) -> Unit) {
+private fun BillList(state: UiState, onOpen: (String, String) -> Unit, onSaveBill: (RollCall) -> Unit) {
     val bills = billRows(state)
     LazyColumn(Modifier.fillMaxSize()) {
         item { SectionLabel("Recent bills and measures") }
         if (bills.isEmpty()) item { Quiet(if (state.loading) "Loading the record…" else "No bills in the latest roll calls.") }
         items(bills, key = { it.url + it.issue }) { roll ->
+            val saved = state.billSaved(billKey(roll))
             Column(
                 Modifier
                     .padding(bottom = 10.dp)
@@ -173,6 +205,22 @@ private fun BillList(state: UiState, onOpen: (String, String) -> Unit, onSave: (
                     color = Civic.Muted,
                     fontSize = 12.5.sp,
                 )
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (saved) "Saved" else "Save bill",
+                        color = Civic.Navy,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clickable(role = Role.Button) { onSaveBill(roll) }
+                            .padding(vertical = 4.dp),
+                    )
+                    if (!state.isPro) {
+                        Spacer(Modifier.size(8.dp))
+                        ProMark()
+                    }
+                }
             }
         }
         item { SourceNote(state) }
@@ -197,7 +245,7 @@ private fun TradesList(
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             SectionLabel("STOCK Act filings")
-            AlertRow(state.isPro && state.alertsEnabled, state.unseen.size, onToggleAlerts)
+            AlertRow(state.isPro, state.isPro && state.alertsEnabled, state.unseen.size, onToggleAlerts)
             if (state.isPro) {
                 FilterRow(state.tradeSide, state.tradeParty, state.tradeQuery, onTradeSide, onTradeParty, onTradeQuery)
             } else {
@@ -229,9 +277,18 @@ private fun TradesList(
 }
 
 @Composable
-fun MembersScreen(state: UiState, onOpen: (String, String) -> Unit, onSave: (Member) -> Unit) {
+fun MembersScreen(
+    state: UiState,
+    onOpen: (String, String) -> Unit,
+    onSave: (Member) -> Unit,
+    onExportCsv: () -> Unit,
+    onExportPdf: () -> Unit,
+) {
     LazyColumn(Modifier.fillMaxSize()) {
-        item { SectionLabel("Members of Congress") }
+        item {
+            SectionLabel("Members of Congress")
+            ExportActions(state.isPro, onExportCsv, onExportPdf)
+        }
         if (state.members.isEmpty()) {
             item { Quiet(if (state.loading) "Loading the directory…" else "The directory is temporarily unavailable.") }
         }
@@ -307,27 +364,35 @@ fun MoreScreen(
     onTerms: () -> Unit,
     onMethodology: () -> Unit,
     onCopyId: () -> Unit,
+    onToggleAlerts: () -> Unit,
+    onTestNotification: () -> Unit,
+    onExport: () -> Unit,
     emailUpdates: @Composable () -> Unit,
 ) {
+    val owner = BuildConfig.PRO_PREUNLOCKED
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             SectionLabel("Pro")
             Column(Modifier.padding(bottom = 10.dp).civicCard().padding(16.dp)) {
                 Text(
-                    if (state.isPro) "Pro is active" else "Go Ad-Free",
+                    when {
+                        owner -> "Pro Active (Owner Edition)"
+                        state.isPro -> "Pro is active"
+                        else -> "Go Ad-Free"
+                    },
                     style = SerifTitle,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (state.isPro) {
-                        "Watchlist, trade alerts, advanced filters, and priority refresh are on."
-                    } else {
-                        "\$1.99 a month or \$19.99 a year. The public record stays free."
+                    when {
+                        owner -> "Watchlist, background alerts, saved bills, and export are unlocked. This edition does not use checkout."
+                        state.isPro -> "Watchlist, background alerts, saved bills, export, advanced filters, and priority refresh are on."
+                        else -> "\$1.99 a month or \$19.99 a year. The public record stays free."
                     },
                     color = Civic.Muted,
                     fontSize = 14.sp,
                 )
-                if (!state.isPro) {
+                if (!state.isPro && !owner) {
                     Spacer(Modifier.height(12.dp))
                     Text(
                         "See plans",
@@ -339,20 +404,60 @@ fun MoreScreen(
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                if (!owner) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Restore with this device, or the email on your Stripe receipt.",
+                        color = Civic.Muted,
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    ReceiptEmailField(state.proEmail, onProEmail)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Restore purchase",
+                        color = Civic.Navy,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable(role = Role.Button, onClick = onRestore).padding(vertical = 6.dp),
+                    )
+                }
+            }
+        }
+        item {
+            SectionLabel("Alerts")
+            Column(Modifier.padding(bottom = 10.dp).civicCard().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Background notifications", color = Civic.Navy, fontWeight = FontWeight.SemiBold)
+                            if (!state.isPro) {
+                                Spacer(Modifier.size(8.dp))
+                                ProMark()
+                            }
+                        }
+                        Text(
+                            "Watchlist votes, STOCK Act filings, and saved bills",
+                            color = Civic.Muted,
+                            fontSize = 12.5.sp,
+                        )
+                    }
+                    Switch(
+                        checked = state.isPro && state.alertsEnabled,
+                        onCheckedChange = { onToggleAlerts() },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = Civic.Navy,
+                            checkedThumbColor = Color.White,
+                        ),
+                    )
+                }
                 Text(
-                    "Restore with this device, or the email on your Stripe receipt.",
-                    color = Civic.Muted,
-                    fontSize = 13.sp,
-                )
-                Spacer(Modifier.height(8.dp))
-                ReceiptEmailField(state.proEmail, onProEmail)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Restore purchase",
+                    "Send test notification",
                     color = Civic.Navy,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable(role = Role.Button, onClick = onRestore).padding(vertical = 6.dp),
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clickable(role = Role.Button, onClick = onTestNotification)
+                        .padding(vertical = 8.dp),
                 )
             }
         }
@@ -361,7 +466,9 @@ fun MoreScreen(
             emailUpdates()
         }
         item {
-            MoreRow("Watchlist", "Saved reps and bills") { onWatchlist() }
+            MoreRow("Watchlist", "Personal lawmaker watchlist", !state.isPro) { onWatchlist() }
+            MoreRow("Saved bills", "Status and new votes", !state.isPro) { onWatchlist() }
+            MoreRow("Export CSV & PDF", "Trades, votes, members, and your watchlist", !state.isPro) { onExport() }
             MoreRow("About", "RollCallTrack") { onAbout() }
             MoreRow("Privacy", "rollcalltrack.com/privacy") { onPrivacy() }
             MoreRow("Terms", "rollcalltrack.com/terms") { onTerms() }
@@ -434,29 +541,96 @@ fun SearchScreen(state: UiState, onOpen: (String, String) -> Unit, onWebSearch: 
 }
 
 @Composable
-fun WatchScreen(items: List<WatchItem>, onOpen: (WatchItem) -> Unit, onRemove: (WatchItem) -> Unit) {
+fun WatchScreen(
+    isPro: Boolean,
+    items: List<WatchItem>,
+    bills: List<SavedBill>,
+    onOpen: (String, String) -> Unit,
+    onRemove: (WatchItem) -> Unit,
+    onRemoveBill: (SavedBill) -> Unit,
+    onUpgrade: () -> Unit,
+    onExportCsv: () -> Unit,
+    onExportPdf: () -> Unit,
+) {
     LazyColumn(Modifier.fillMaxSize()) {
-        item { SectionLabel("Watchlist") }
-        if (items.isEmpty()) item { Quiet("Nothing saved yet. Bookmark a vote or member.") }
-        items(items, key = { it.key }) { item ->
-            Row(
-                Modifier
-                    .padding(bottom = 8.dp)
-                    .civicCard()
-                    .clickable { onOpen(item) }
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(item.title, color = Civic.Navy, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(item.subtitle, color = Civic.Muted, fontSize = 12.5.sp, maxLines = 1)
-                }
-                Text(
-                    "Remove",
-                    color = Civic.Crimson,
-                    fontSize = 13.sp,
-                    modifier = Modifier.clickable(role = Role.Button) { onRemove(item) }.padding(8.dp),
+        item {
+            SectionLabel("Watchlist")
+            ExportActions(isPro, onExportCsv, onExportPdf)
+        }
+        if (!isPro) {
+            item {
+                ProLockCard(
+                    title = "Personal lawmaker watchlist",
+                    body = "Save members and votes, then get background alerts when they trade or a new roll call mentions them.",
+                    onClick = onUpgrade,
                 )
+            }
+        } else if (items.isEmpty()) {
+            item { Quiet("Nothing saved yet. Bookmark a vote or member.") }
+        }
+        if (isPro) {
+            items(items, key = { it.key }) { item ->
+                Row(
+                    Modifier
+                        .padding(bottom = 8.dp)
+                        .civicCard()
+                        .clickable { onOpen(item.url, item.title) }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, color = Civic.Navy, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(item.subtitle, color = Civic.Muted, fontSize = 12.5.sp, maxLines = 1)
+                    }
+                    Text(
+                        "Remove",
+                        color = Civic.Crimson,
+                        fontSize = 13.sp,
+                        modifier = Modifier.clickable(role = Role.Button) { onRemove(item) }.padding(8.dp),
+                    )
+                }
+            }
+        }
+        item { SectionLabel("Saved bills") }
+        if (!isPro) {
+            item {
+                ProLockCard(
+                    title = "Saved bill tracking",
+                    body = "Bookmark a bill and get a notification when a new vote or status is recorded.",
+                    onClick = onUpgrade,
+                )
+            }
+        } else if (bills.isEmpty()) {
+            item { Quiet("No saved bills yet. Use Save bill on a bill in the feed.") }
+        }
+        if (isPro) {
+            items(bills, key = { it.key }) { bill ->
+                Row(
+                    Modifier
+                        .padding(bottom = 8.dp)
+                        .civicCard()
+                        .clickable { onOpen(bill.url, bill.title) }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(bill.number, color = Civic.Navy, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(bill.title, color = Civic.Navy, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${bill.chamber} · ${bill.status}",
+                            color = Civic.Muted,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                        )
+                        Text(bill.voteLabel, color = Civic.Faint, fontSize = 12.5.sp, maxLines = 1)
+                    }
+                    Text(
+                        "Remove",
+                        color = Civic.Crimson,
+                        fontSize = 13.sp,
+                        modifier = Modifier.clickable(role = Role.Button) { onRemoveBill(bill) }.padding(8.dp),
+                    )
+                }
             }
         }
     }
@@ -492,7 +666,7 @@ private fun SourceNote(state: UiState) {
 }
 
 @Composable
-private fun MoreRow(title: String, subtitle: String, onClick: () -> Unit) {
+private fun MoreRow(title: String, subtitle: String, badge: Boolean = false, onClick: () -> Unit) {
     Column(
         Modifier
             .padding(bottom = 8.dp)
@@ -500,13 +674,16 @@ private fun MoreRow(title: String, subtitle: String, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Text(title, color = Civic.Navy, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = Civic.Navy, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (badge) ProMark()
+        }
         Text(subtitle, color = Civic.Muted, fontSize = 13.sp)
     }
 }
 
 @Composable
-private fun AlertRow(enabled: Boolean, unseen: Int, onToggle: () -> Unit) {
+private fun AlertRow(isPro: Boolean, enabled: Boolean, unseen: Int, onToggle: () -> Unit) {
     Row(
         Modifier
             .padding(bottom = 8.dp)
@@ -515,9 +692,15 @@ private fun AlertRow(enabled: Boolean, unseen: Int, onToggle: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Trade alerts", color = Civic.Navy, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Trade alerts", color = Civic.Navy, fontWeight = FontWeight.SemiBold)
+                if (!isPro) {
+                    Spacer(Modifier.size(8.dp))
+                    ProMark()
+                }
+            }
             Text(
-                if (unseen > 0) "$unseen new" else "Flag new filings on this device",
+                if (unseen > 0) "$unseen new" else "Background alerts for watched members",
                 color = Civic.Muted,
                 fontSize = 12.5.sp,
             )
@@ -608,3 +791,93 @@ private fun MiniChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 fun site(path: String): String = BillingConfig.siteOrigin.trimEnd('/') + path
+
+@Composable
+private fun TrackingStrip(isPro: Boolean, onTracking: () -> Unit, onAlerts: () -> Unit, onExport: () -> Unit) {
+    Row(
+        Modifier.padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TrackCard("Watchlist", "Members & bills", !isPro, Modifier.weight(1f), onTracking)
+        TrackCard("Alerts", "Background", !isPro, Modifier.weight(1f), onAlerts)
+        TrackCard("Export", "CSV & PDF", !isPro, Modifier.weight(1f), onExport)
+    }
+}
+
+@Composable
+private fun TrackCard(title: String, subtitle: String, badge: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier
+            .background(Color.White, RoundedCornerShape(14.dp))
+            .border(1.dp, Civic.Line, RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+    ) {
+        Text(
+            title,
+            color = Civic.Navy,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(subtitle, color = Civic.Muted, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            if (badge) ProMark()
+        }
+    }
+}
+
+@Composable
+private fun ExportActions(isPro: Boolean, onCsv: () -> Unit, onPdf: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ExportChip("Export CSV", !isPro, Modifier.weight(1f), onCsv)
+        ExportChip("Export PDF", !isPro, Modifier.weight(1f), onPdf)
+    }
+}
+
+@Composable
+private fun ExportChip(label: String, badge: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier
+            .background(Color.White, RoundedCornerShape(12.dp))
+            .border(1.dp, Civic.Line, RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Text(label, color = Civic.Navy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        if (badge) {
+            Spacer(Modifier.size(6.dp))
+            ProMark()
+        }
+    }
+}
+
+@Composable
+private fun ProLockCard(title: String, body: String, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .padding(bottom = 8.dp)
+            .civicCard()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_lock), null, tint = Civic.Navy, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text(title, color = Civic.Navy, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            ProMark()
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(body, color = Civic.Muted, fontSize = 13.sp)
+    }
+}

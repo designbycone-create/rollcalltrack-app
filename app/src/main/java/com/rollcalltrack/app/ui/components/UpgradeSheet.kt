@@ -100,8 +100,8 @@ fun UpgradeSheet(
                 }
                 Spacer(Modifier.size(14.dp))
                 Column {
-                    Text("Go Ad-Free", color = Civic.Navy, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Read the record without ads", color = Civic.Muted, fontSize = 14.sp)
+                    Text("Roll Call Track Pro", color = Civic.Navy, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Watchlist, alerts, saved bills, and export", color = Civic.Muted, fontSize = 14.sp)
                 }
             }
             if (!reason.isNullOrBlank()) {
@@ -120,10 +120,12 @@ fun UpgradeSheet(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CheckLine("No ads anywhere in the app")
-                CheckLine("Watchlist, trade alerts, and advanced filters")
-                CheckLine("Free, nonpartisan data — unchanged")
-                CheckLine("Cancel anytime from your receipt email")
+                CheckLine("Personal Lawmaker Watchlist")
+                CheckLine("Real-Time Background Notifications for Watchlist Votes & STOCK Act Trades")
+                CheckLine("Saved Bill Tracking & Status Alerts")
+                CheckLine("One-Tap CSV & PDF Export of Trades & Votes")
+                CheckLine("Advanced STOCK Act Trade Filters & Faster Refresh")
+                CheckLine("100% Ad-Free, Nonpartisan Congressional Record")
             }
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -240,7 +242,7 @@ private fun PlanCard(plan: Plan, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun CheckLine(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(
             painterResource(R.drawable.ic_check),
             contentDescription = null,
@@ -248,7 +250,13 @@ private fun CheckLine(text: String) {
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.size(8.dp))
-        Text(text, color = Civic.Navy, fontSize = 14.sp, style = SerifTitle.copy(fontSize = 14.sp, lineHeight = 18.sp))
+        Text(
+            text,
+            color = Civic.Navy,
+            fontSize = 14.sp,
+            modifier = Modifier.weight(1f),
+            style = SerifTitle.copy(fontSize = 14.sp, lineHeight = 18.sp),
+        )
     }
 }
 

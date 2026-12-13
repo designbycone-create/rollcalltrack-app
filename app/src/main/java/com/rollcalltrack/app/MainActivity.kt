@@ -10,7 +10,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.rollcalltrack.app.alerts.AlertNotifier
 import com.rollcalltrack.app.billing.parseProActivation
+import com.rollcalltrack.app.data.parseItemOpen
 import com.rollcalltrack.app.ui.IncomingLink
 import com.rollcalltrack.app.ui.RollCallApp
 
@@ -19,6 +21,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AlertNotifier.ensureChannel(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.parseColor("#152238")),
             navigationBarStyle = SystemBarStyle.light(Color.WHITE, Color.WHITE),
@@ -41,7 +44,18 @@ class MainActivity : ComponentActivity() {
     private fun Intent.toLink(): IncomingLink? {
         val raw = data?.toString() ?: return null
         if (action != Intent.ACTION_VIEW) return null
-        val activation = parseProActivation(raw) ?: return null
-        return IncomingLink(url = raw, sessionId = activation.sessionId, nonce = System.nanoTime())
+        val activation = parseProActivation(raw)
+        if (activation != null) {
+            return IncomingLink(url = raw, sessionId = activation.sessionId, nonce = System.nanoTime())
+        }
+        val item = parseItemOpen(raw) ?: return null
+        return IncomingLink(
+            url = raw,
+            sessionId = null,
+            nonce = System.nanoTime(),
+            openItemUrl = item.url,
+            openItemTitle = item.title,
+            openAlerts = item.alerts,
+        )
     }
 }

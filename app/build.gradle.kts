@@ -34,13 +34,26 @@ android {
         applicationId = "com.rollcalltrack.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.1.0"
 
         buildConfigField("String", "SITE_ORIGIN", "\"https://rollcalltrack.com\"")
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
+    }
+
+    // public and owner share applicationId so an owner APK updates a public install.
+    flavorDimensions += "edition"
+    productFlavors {
+        create("public") {
+            dimension = "edition"
+            buildConfigField("boolean", "PRO_PREUNLOCKED", "false")
+        }
+        create("owner") {
+            dimension = "edition"
+            buildConfigField("boolean", "PRO_PREUNLOCKED", "true")
         }
     }
 
@@ -121,6 +134,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.security:security-crypto:1.1.0")
     implementation("androidx.browser:browser:1.8.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

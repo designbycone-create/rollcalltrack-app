@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rollcalltrack.app.BuildConfig
+import com.rollcalltrack.app.alerts.AlertScheduler
 import com.rollcalltrack.app.billing.BillingConfig
 import com.rollcalltrack.app.billing.EntitlementClient
 import com.rollcalltrack.app.billing.EntitlementPolicy
@@ -27,10 +28,16 @@ import com.rollcalltrack.app.data.Member
 import com.rollcalltrack.app.data.PartyFilter
 import com.rollcalltrack.app.data.RecordRepository
 import com.rollcalltrack.app.data.RollCall
+import com.rollcalltrack.app.data.SavedBill
 import com.rollcalltrack.app.data.TradeSide
 import com.rollcalltrack.app.data.WatchItem
+import com.rollcalltrack.app.data.isBillUrl
+import com.rollcalltrack.app.data.savedBillFrom
+import com.rollcalltrack.app.data.savedBillFromPage
+import com.rollcalltrack.app.data.toggleBill as flipBill
 import com.rollcalltrack.app.data.toggleWatch
 import com.rollcalltrack.app.data.unseenTrades
+import com.rollcalltrack.app.data.withLatestVotes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,18 +70,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (first) checkForUpdate()
         viewModelScope.launch {
             val proNow = entitlementGate.withLock {
-                if (first) hydrate()
+                if (first) hydrate() else reloadTracking()
                 val force = first || awaitingCheckout
                 refreshEntitlement(force = force, sessionId = pendingSessionId)
                 if (!first) awaitingCheckout = false
                 _state.value.isPro
             }
+            if (_state.value.alertsEnabled) AlertScheduler.ensure(getApplication())
             refreshFeeds(force = first || proNow)
         }
     }
 
     /** Welcome-page return. [link] already has session_id extracted in MainActivity. */
     fun onActivation(link: IncomingLink) {
+        if (BuildConfig.PRO_PREUNLOCKED) {
+            _state.update { it.copy(isPro = true, showUpgrade = false, banner = "Pro is unlocked.") }
+            return
+        }
         val session = link.sessionId?.takeIf { isCheckoutSessionId(it) }
         if (session != null) pendingSessionId = session
         viewModelScope.launch {
@@ -123,6 +135,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun closeWeb() = _state.update { it.copy(web = null) }
 
     fun openUpgrade(reason: String? = null) {
+        if (BuildConfig.PRO_PREUNLOCKED) return
         _state.update { it.copy(showUpgrade = true, upgradeReason = reason) }
     }
 
@@ -206,11 +219,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         WatchItem("page", url, title, "Saved page", url),
     )
 
-    fun openWatchlist() {
-        if (!_state.value.isPro) {
-            openUpgrade("Saved reps and bills are part of Pro.")
+    fun toggleBill(roll: RollCall) = saveBill(savedBillFrom(roll))
+
+    fun saveBillPage(url: String, title: String) {
+        if (!isBillUrl(url)) {
+            togglePage(url, title)
             return
         }
+        val roll = (_state.value.senate + _state.value.house).firstOrNull { it.url == url }
+        if (roll != null) {
+            saveBill(savedBillFrom(roll))
+            return
+        }
+        val existing = _state.value.savedBills.firstOrNull { it.url == url || it.key == url }
+        if (existing != null) {
+            saveBill(existing)
+            return
+        }
+        val created = savedBillFromPage(url, title) ?: return
+        saveBill(created)
+    }
+
+    fun removeBill(bill: SavedBill) {
+        viewModelScope.launch {
+            val next = _state.value.savedBills.filterNot { it.key == bill.key }
+            withContext(Dispatchers.IO) { store.writeSavedBills(next) }
+            _state.update { it.copy(savedBills = next) }
+        }
+    }
+
+    fun openWatchlist() {
         _state.update { it.copy(watchOpen = true, web = null, searchOpen = false) }
     }
 
@@ -230,18 +268,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTradeQuery(query: String) = gateFilters { _state.update { it.copy(tradeQuery = query) } }
 
-    fun toggleAlerts() {
+    fun toggleAlerts() = setAlertsEnabled(!_state.value.alertsEnabled)
+
+    fun setAlertsEnabled(enabled: Boolean) {
         if (!_state.value.isPro) {
-            openUpgrade("Trade alerts and advanced filters are part of Pro.")
+            openUpgrade("Real-time background notifications are part of Pro.")
             return
         }
         viewModelScope.launch {
-            val enabled = !_state.value.alertsEnabled
-            if (enabled) {
-                baseline = _state.value.trades.map { it.identity() }.toSet()
-                withContext(Dispatchers.IO) { store.writeBaseline(baseline) }
-            }
+            if (enabled) seedAlertBaselines()
             withContext(Dispatchers.IO) { store.setAlertsEnabled(enabled) }
+            if (enabled) AlertScheduler.enable(getApplication()) else AlertScheduler.disable(getApplication())
+            baseline = withContext(Dispatchers.IO) { store.readBaseline() }
             _state.update { it.copy(alertsEnabled = enabled, unseen = if (enabled) emptyList() else it.unseen) }
         }
     }
@@ -281,6 +319,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (hydrated && _state.value.userId.isNotBlank()) return
         val id = withContext(Dispatchers.IO) { store.getOrCreateUserId() }
         val watch = withContext(Dispatchers.IO) { store.readWatchlist() }
+        val bills = withContext(Dispatchers.IO) { store.readSavedBills() }
         val alerts = withContext(Dispatchers.IO) { store.alertsEnabled() }
         baseline = withContext(Dispatchers.IO) { store.readBaseline() }
         val cached = withContext(Dispatchers.IO) { store.readEntitlement() }
@@ -290,12 +329,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val subscribed = withContext(Dispatchers.IO) { store.readSubscribedEmail().orEmpty() }
         val newsletter = withContext(Dispatchers.IO) { store.readNewsletterOptIn() }
         if (session != null) pendingSessionId = session
-        val optimistic = EntitlementPolicy.offlinePro(cached, System.currentTimeMillis())
+        val optimistic = BuildConfig.PRO_PREUNLOCKED || EntitlementPolicy.offlinePro(cached, System.currentTimeMillis())
         hydrated = true
         _state.update {
             it.copy(
                 userId = id,
                 watchlist = watch,
+                savedBills = bills,
                 alertsEnabled = alerts,
                 isPro = optimistic,
                 proEmail = it.proEmail.ifBlank { email },
@@ -318,6 +358,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         emailOverride: Boolean = false,
     ) {
         hydrate()
+        if (BuildConfig.PRO_PREUNLOCKED) {
+            _state.update { it.copy(isPro = true, showUpgrade = false) }
+            return
+        }
         val now = System.currentTimeMillis()
         val cached = withContext(Dispatchers.IO) { store.readEntitlement() }
         if (!force && !emailOverride && EntitlementPolicy.freshEnough(cached, now)) {
@@ -400,6 +444,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val pro = _state.value.isPro
         val alerts = _state.value.alertsEnabled
         val unseen = if (pro && alerts) unseenTrades(baseline, snapshot.trades) else emptyList()
+        val senate = snapshot.senate.ifEmpty { _state.value.senate }
+        val house = snapshot.house.ifEmpty { _state.value.house }
+        val mergedBills = withLatestVotes(_state.value.savedBills, senate + house)
+        if (mergedBills != _state.value.savedBills) {
+            withContext(Dispatchers.IO) { store.writeSavedBills(mergedBills) }
+        }
         _state.update { current ->
             current.copy(
                 loading = false,
@@ -408,10 +458,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 house = snapshot.house.ifEmpty { current.house },
                 trades = snapshot.trades.ifEmpty { current.trades },
                 members = snapshot.members.ifEmpty { current.members },
+                savedBills = mergedBills,
                 fromCache = snapshot.fromCache,
                 errors = snapshot.errors,
                 unseen = unseen,
             )
+        }
+    }
+
+    private suspend fun reloadTracking() {
+        val watch = withContext(Dispatchers.IO) { store.readWatchlist() }
+        val bills = withContext(Dispatchers.IO) { store.readSavedBills() }
+        val alerts = withContext(Dispatchers.IO) { store.alertsEnabled() }
+        baseline = withContext(Dispatchers.IO) { store.readBaseline() }
+        _state.update { it.copy(watchlist = watch, savedBills = bills, alertsEnabled = alerts) }
+    }
+
+    private fun saveBill(bill: SavedBill) {
+        if (!_state.value.isPro) {
+            openUpgrade("Saved bill tracking is part of Pro.")
+            return
+        }
+        viewModelScope.launch {
+            val next = flipBill(_state.value.savedBills, bill)
+            withContext(Dispatchers.IO) { store.writeSavedBills(next) }
+            _state.update { it.copy(savedBills = next) }
+        }
+    }
+
+    private suspend fun seedAlertBaselines() {
+        val votes = _state.value.senate + _state.value.house
+        val trades = _state.value.trades
+        withContext(Dispatchers.IO) {
+            if (trades.isNotEmpty()) {
+                store.writeBaseline(trades.map { it.identity() }.toSet())
+            }
+            if (votes.isNotEmpty()) {
+                store.writeVoteBaseline(votes.map { it.url }.toSet())
+            }
         }
     }
 

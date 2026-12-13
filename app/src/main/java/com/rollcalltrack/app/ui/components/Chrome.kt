@@ -27,6 +27,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,6 +54,7 @@ fun CivicHeader(
     onQuery: (String) -> Unit,
     onSearch: () -> Unit,
     onCloseSearch: () -> Unit,
+    onTracking: () -> Unit,
 ) {
     Column(
         Modifier
@@ -106,6 +109,9 @@ fun CivicHeader(
                     )
                     Spacer(Modifier.width(4.dp))
                 }
+                IconButtonBox(onTracking, "Watchlist and saved bills") {
+                    Icon(painterResource(R.drawable.ic_bookmark), null, tint = Color.White, modifier = Modifier.size(20.dp))
+                }
                 IconButtonBox(onSearch, "Search") {
                     Icon(painterResource(R.drawable.ic_search), null, tint = Color.White, modifier = Modifier.size(22.dp))
                 }
@@ -155,6 +161,7 @@ private fun IconButtonBox(onClick: () -> Unit, description: String, icon: @Compo
         Modifier
             .size(44.dp)
             .clip(CircleShape)
+            .semantics { contentDescription = description }
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -187,6 +194,20 @@ fun FilterPills(selected: VotesPill, onSelect: (VotesPill) -> Unit) {
             )
         }
     }
+}
+
+@Composable
+fun ProMark() {
+    Text(
+        "PRO",
+        color = Civic.Gold,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.6.sp,
+        modifier = Modifier
+            .background(Civic.Navy, RoundedCornerShape(4.dp))
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+    )
 }
 
 @Composable
