@@ -7,31 +7,26 @@ The app is distributed as a signed APK from GitHub Releases. It does **not** use
 ## What it does
 
 - **Free:** House and Senate roll calls, bills, members, FOIA helper, and STOCK Act filings. Lists come from the public HTML on rollcalltrack.com. A page opens in an in-app WebView for the full vote, bill, member, or FOIA screen.
-- **Pro:** local watchlist, STOCK Act trade alerts, advanced trade filters, a Pro badge, and a shorter refresh interval. Checkout is a RevenueCat Web Purchase Link (Stripe) in Chrome Custom Tabs.
+- **Pro:** local watchlist, STOCK Act trade alerts, advanced trade filters, a Pro badge, and a shorter refresh interval. Checkout is live Stripe Checkout (`$1.99/mo` or `$19.99/yr`, save 16%) opened in Chrome Custom Tabs. The rollcalltrack.com Worker owns the Stripe session and the entitlement.
 - **Ads:** the app does not ship an ad SDK. WebViews inject CSS and block ad hosts (`googlesyndication.com`, `doubleclick.net`, and the related AdSense endpoints) so site ad slots do not render.
 
 ## Architecture
 
 - Kotlin, Jetpack Compose, a single activity, and a `StateFlow` view model.
 - `FeedParsers` reads the server-rendered vote, trade, and member HTML. No API secret is required for browsing.
-- `SecureStore` keeps an anonymous UUID (`app_user_id`) in `EncryptedSharedPreferences`, plus the entitlement cache, watchlist, and alert baseline.
-- `BillingConfig` / `app/build.gradle.kts` hold the Web Purchase Link token, redemption scheme, package ids, and entitlement URL.
-- Entitlement checks call `https://rollcalltrack.com/api/entitlement?app_uid=<id>`. A redemption link adds `redemption_token` and `redeem_url`. The RevenueCat secret stays on the server.
+- `SecureStore` keeps an anonymous UUID (`app_user_id`) in `EncryptedSharedPreferences`, plus the receipt email, the last Checkout session id, the entitlement cache, watchlist, and alert baseline. The id matches `[A-Za-z0-9_-]{1,200}`.
+- Checkout opens `https://rollcalltrack.com/pro/checkout?plan=monthly|yearly&app_user_id=<id>` and adds `&email=` when a receipt address is already saved. No payment secret is in the APK.
+- After Stripe, the welcome page opens `rollcalltrack://pro/activate?session_id=cs_...`. The app reads `session_id`, calls `/api/pro/status`, stores a returned email, and unlocks Pro when `active` is true.
+- Entitlement checks call `https://rollcalltrack.com/api/pro/status` with `app_user_id`, and optionally `email` and `session_id`. The JSON is `{ "active": boolean, "status": "none"|"active"|"trialing"|"past_due"|"canceled"|"incomplete", "plan"?, "updatedAt"?, "email"? }`. `active: true` unlocks Pro. Non-200 responses and HTML do not clear a cached Pro subscription (seven-day offline grace).
+- Settings › Pro and the paywall both restore by this device's id, or by the email used at Stripe Checkout. A successful restore saves that email and unlocks Pro.
+- Requests send `User-Agent: RollCallTrack-Android/<versionName>`.
 - Release builds set `debuggable=false`, `allowBackup=false`, and `usesCleartextTraffic=false`, and are minified.
 
-## Plug in live checkout
+## Pro checkout
 
-Do this only after Stripe is attached to the **production** RevenueCat Billing config. Do not put a sandbox token in the app. The client refuses to open checkout while the placeholder is set, or if the token contains `sandbox` or `test_`. The button then reads **Checkout activating soon**.
+Monthly is `$1.99/mo`. Yearly is `$19.99/yr` (Save 16%). Stripe charges those amounts on the Worker. The app only redirects and verifies.
 
-1. In RevenueCat, create the `$1.99` monthly and `$19.99` yearly products, an offering, and the `adfree` entitlement.
-2. Funnels → Purchase Links → create a **production** Web Purchase Link. Copy its token (the path segment in `https://pay.rev.cat/<token>`).
-3. In `app/build.gradle.kts`, set `WEB_PURCHASE_TOKEN` to that token.
-4. Web config → Redemption Links → copy the custom scheme (shape `rc-…`). Set both `revenueCatRedemptionScheme` and `REDEMPTION_SCHEME` to it. The manifest intent-filter uses the placeholder so redemption links open the app.
-5. Optional: set `MONTHLY_PACKAGE_ID` and `ANNUAL_PACKAGE_ID` (often `$rc_monthly` and `$rc_annual`) so checkout skips the hosted package list. In Gradle strings, escape `$` as `\$`.
-6. Point the purchase-link success redirect at `rctrack://purchase` if you want a direct return. The app also accepts `rctrack://redeem`.
-7. Implement `GET /api/entitlement?app_uid=` on the site. Suggested JSON: `{"pro":true,"entitlement":"adfree","expires_at":"2027-01-01T00:00:00Z"}`. `404` means not Pro. `5xx` and HTML challenge pages do not clear a cached Pro subscription (seven-day offline grace). When the query includes `redemption_token` or `redeem_url`, the worker should redeem that web purchase for `app_uid` with the RevenueCat secret, then return the entitlement. Cache that lookup for a few minutes.
-
-Prices on the sheet are display copy for the same $1.99 and $19.99 products. Stripe charges the amount configured in RevenueCat.
+Restore Purchase is on the paywall and under Settings › Pro. Leave the email blank to check this install, or enter the Stripe receipt email. The welcome page's "Open RollCallTrack App" button is the return path after Checkout.
 
 ## Signing
 

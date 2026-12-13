@@ -44,34 +44,18 @@
             </intent-filter>
 
             <!--
-              RevenueCat Redemption Links. Replace the scheme placeholder in
-              app/build.gradle.kts with the custom scheme from the dashboard
-              (Web config → Redemption Links). Test form:
-              <scheme>://redeem_web_purchase?redemption_token=TOKEN
+              Welcome page after Stripe Checkout:
+              rollcalltrack://pro/activate?session_id=cs_...
+              session_id is optional; the app still verifies /api/pro/status.
             -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="${revenueCatRedemptionScheme}" />
-            </intent-filter>
-
-            <!-- Success redirect and manual restore, independent of the RC scheme. -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:host="redeem"
-                    android:scheme="rctrack" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:host="purchase"
-                    android:scheme="rctrack" />
+                    android:scheme="rollcalltrack"
+                    android:host="pro"
+                    android:path="/activate" />
             </intent-filter>
         </activity>
     </application>

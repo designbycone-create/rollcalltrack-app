@@ -3,6 +3,8 @@ package com.rollcalltrack.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,14 +30,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rollcalltrack.app.R
 import com.rollcalltrack.app.billing.Plan
+import com.rollcalltrack.app.billing.checkoutButtonLabel
 import com.rollcalltrack.app.billing.renewalLine
 import com.rollcalltrack.app.ui.theme.Civic
 import com.rollcalltrack.app.ui.theme.SerifTitle
@@ -45,12 +54,13 @@ import com.rollcalltrack.app.ui.theme.SerifTitle
 fun UpgradeSheet(
     visible: Boolean,
     plan: Plan,
-    checkoutReady: Boolean,
+    restoreEmail: String,
     restoring: Boolean,
     note: String?,
     reason: String?,
     onSelect: (Plan) -> Unit,
-    onContinue: () -> Unit,
+    onRestoreEmail: (String) -> Unit,
+    onCheckout: (Plan) -> Unit,
     onRestore: () -> Unit,
     onDismiss: () -> Unit,
     onTerms: () -> Unit,
@@ -101,7 +111,7 @@ fun UpgradeSheet(
             Spacer(Modifier.height(16.dp))
             PlanCard(Plan.Monthly, plan == Plan.Monthly) { onSelect(Plan.Monthly) }
             Spacer(Modifier.height(10.dp))
-            PlanCard(Plan.Annual, plan == Plan.Annual) { onSelect(Plan.Annual) }
+            PlanCard(Plan.Yearly, plan == Plan.Yearly) { onSelect(Plan.Yearly) }
             Spacer(Modifier.height(14.dp))
             Column(
                 Modifier
@@ -125,37 +135,23 @@ fun UpgradeSheet(
                 Spacer(Modifier.size(6.dp))
                 PayChip("Link")
             }
-            if (!checkoutReady) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "Checkout activating soon. Stripe billing is not connected on this build, so no payment page will open. The free record stays available.",
-                    color = Civic.Navy,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Civic.PayPill, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                )
-            }
             Spacer(Modifier.height(12.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Civic.Navy)
-                    .clickable(role = Role.Button, onClick = onContinue)
-                    .padding(vertical = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    if (checkoutReady) "Continue to secure checkout" else "Checkout activating soon",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+            CheckoutButton(checkoutButtonLabel(Plan.Monthly), filled = plan == Plan.Monthly) {
+                onCheckout(Plan.Monthly)
             }
             Spacer(Modifier.height(8.dp))
+            CheckoutButton(checkoutButtonLabel(Plan.Yearly), filled = plan == Plan.Yearly) {
+                onCheckout(Plan.Yearly)
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "Restore with this device, or the email on your Stripe receipt.",
+                color = Civic.Muted,
+                fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            ReceiptEmailField(restoreEmail, onRestoreEmail)
+            Spacer(Modifier.height(4.dp))
             Text(
                 if (restoring) "Checking purchase…" else "Restore purchase",
                 color = Civic.Navy,
@@ -254,6 +250,56 @@ private fun CheckLine(text: String) {
         Spacer(Modifier.size(8.dp))
         Text(text, color = Civic.Navy, fontSize = 14.sp, style = SerifTitle.copy(fontSize = 14.sp, lineHeight = 18.sp))
     }
+}
+
+@Composable
+private fun CheckoutButton(label: String, filled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (filled) Civic.Navy else Color.White)
+            .border(1.5.dp, Civic.Navy, RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 15.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (filled) Color.White else Civic.Navy,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+fun ReceiptEmailField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    BasicTextField(
+        value = value,
+        onValueChange = { onValueChange(it.take(200)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Email,
+            imeAction = ImeAction.Done,
+        ),
+        textStyle = TextStyle(color = Civic.Navy, fontSize = 15.sp),
+        cursorBrush = SolidColor(Civic.Navy),
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = "Email used at Stripe checkout" }
+            .background(Civic.PayPill, RoundedCornerShape(12.dp))
+            .border(1.dp, Civic.Line, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        decorationBox = { inner ->
+            Box {
+                if (value.isEmpty()) {
+                    Text("Email used at Stripe checkout", color = Civic.Faint, fontSize = 15.sp)
+                }
+                inner()
+            }
+        },
+    )
 }
 
 @Composable

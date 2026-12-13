@@ -7,7 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 
-/** Opens the RevenueCat Web Purchase Link in Chrome Custom Tabs. Not Play Billing. */
+/** Opens Stripe Checkout (rollcalltrack.com/pro/checkout) in Chrome Custom Tabs. Not Play Billing. */
 object CheckoutLauncher {
     fun open(context: Context, url: String) {
         require(url.startsWith("https://")) { "Checkout is https only" }

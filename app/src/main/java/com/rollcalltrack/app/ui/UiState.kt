@@ -36,6 +36,7 @@ data class UiState(
     val showUpgrade: Boolean = false,
     val upgradeReason: String? = null,
     val plan: Plan = Plan.Monthly,
+    val proEmail: String = "",
     val banner: String? = null,
     val restoring: Boolean = false,
     val searchOpen: Boolean = false,

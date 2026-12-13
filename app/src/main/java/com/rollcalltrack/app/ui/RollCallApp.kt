@@ -1,5 +1,6 @@
 package com.rollcalltrack.app.ui
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,8 +29,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.rollcalltrack.app.billing.BillingConfig
 import com.rollcalltrack.app.billing.CheckoutLauncher
+import com.rollcalltrack.app.billing.Plan
 import com.rollcalltrack.app.data.sessionLine
 import com.rollcalltrack.app.ui.components.CivicBottomBar
 import com.rollcalltrack.app.ui.components.CivicHeader
@@ -47,7 +48,7 @@ import com.rollcalltrack.app.ui.theme.RollCallTheme
 import com.rollcalltrack.app.web.SiteWebView
 import java.net.URLEncoder
 
-data class IncomingLink(val url: String, val nonce: Long)
+data class IncomingLink(val url: String, val sessionId: String?, val nonce: Long)
 
 @Composable
 fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
@@ -64,8 +65,8 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(incoming?.nonce) {
-        val url = incoming?.url ?: return@LaunchedEffect
-        vm.onRedemption(url)
+        val link = incoming ?: return@LaunchedEffect
+        vm.onActivation(link)
     }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -152,6 +153,7 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
                                 state = state,
                                 onUpgrade = { vm.openUpgrade(null) },
                                 onRestore = vm::restore,
+                                onProEmail = vm::setProEmail,
                                 onWatchlist = vm::openWatchlist,
                                 onAbout = { vm.openWeb(site("/about"), "About") },
                                 onPrivacy = { vm.openWeb(site("/privacy"), "Privacy") },
@@ -176,25 +178,29 @@ fun RollCallApp(incoming: IncomingLink?, vm: AppViewModel = viewModel()) {
             UpgradeSheet(
                 visible = state.showUpgrade,
                 plan = state.plan,
-                checkoutReady = BillingConfig.checkoutReady,
+                restoreEmail = state.proEmail,
                 restoring = state.restoring,
                 note = state.banner,
                 reason = state.upgradeReason,
                 onSelect = vm::selectPlan,
-                onContinue = {
-                    val url = vm.checkoutUrl()
-                    if (url == null) {
-                        vm.note("Checkout activating soon. No payment page was opened.")
-                    } else {
-                        vm.markCheckoutStarted()
-                        CheckoutLauncher.open(context, url)
-                    }
-                },
+                onRestoreEmail = vm::setProEmail,
+                onCheckout = { plan -> openCheckout(vm, context, plan) },
                 onRestore = vm::restore,
                 onDismiss = vm::dismissUpgrade,
                 onTerms = { vm.openWeb(site("/terms"), "Terms") },
                 onPrivacy = { vm.openWeb(site("/privacy"), "Privacy") },
             )
         }
+    }
+}
+
+private fun openCheckout(vm: AppViewModel, context: Context, plan: Plan) {
+    val url = vm.checkoutUrl(plan)
+    if (url == null) {
+        vm.note("Checkout needs a moment. Try again.")
+    } else {
+        vm.markCheckoutStarted()
+        vm.dismissUpgrade()
+        CheckoutLauncher.open(context, url)
     }
 }

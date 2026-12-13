@@ -8,9 +8,11 @@ import com.rollcalltrack.app.billing.EntitlementClient
 import com.rollcalltrack.app.billing.EntitlementPolicy
 import com.rollcalltrack.app.billing.EntitlementRead
 import com.rollcalltrack.app.billing.Plan
-import com.rollcalltrack.app.billing.Redemption
 import com.rollcalltrack.app.billing.SecureStore
-import com.rollcalltrack.app.billing.parseRedemption
+import com.rollcalltrack.app.billing.StatusCheck
+import com.rollcalltrack.app.billing.isAppUserId
+import com.rollcalltrack.app.billing.isCheckoutEmail
+import com.rollcalltrack.app.billing.isCheckoutSessionId
 import com.rollcalltrack.app.data.Member
 import com.rollcalltrack.app.data.PartyFilter
 import com.rollcalltrack.app.data.RecordRepository
@@ -24,6 +26,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -31,9 +35,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SecureStore(app)
     private val records = RecordRepository(app.cacheDir.resolve("feeds"))
     private val entitlements = EntitlementClient()
+    private val entitlementGate = Mutex()
     private val started = AtomicBoolean(false)
     private var hydrated = false
     private var awaitingCheckout = false
+    private var pendingSessionId: String? = null
     private var baseline: Set<String> = emptySet()
     private var feedGeneration = 0
 
@@ -43,34 +49,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun onForeground() {
         val first = started.compareAndSet(false, true)
         viewModelScope.launch {
-            if (first) {
-                hydrate()
-                refreshEntitlement(force = true)
-                refreshFeeds(force = true)
-            } else {
-                refreshEntitlement(force = awaitingCheckout)
-                awaitingCheckout = false
-                refreshFeeds(force = _state.value.isPro)
+            val proNow = entitlementGate.withLock {
+                if (first) hydrate()
+                val force = first || awaitingCheckout
+                refreshEntitlement(force = force, sessionId = pendingSessionId)
+                if (!first) awaitingCheckout = false
+                _state.value.isPro
             }
+            refreshFeeds(force = first || proNow)
         }
     }
 
-    fun onRedemption(url: String) {
-        val parsed = parseRedemption(url) ?: return
+    /** Welcome-page return. [link] already has session_id extracted in MainActivity. */
+    fun onActivation(link: IncomingLink) {
+        val session = link.sessionId?.takeIf { isCheckoutSessionId(it) }
+        if (session != null) pendingSessionId = session
         viewModelScope.launch {
-            hydrate()
-            _state.update { it.copy(banner = "Checking the purchase for this device…") }
-            refreshEntitlement(force = true, redemption = parsed)
-            val pro = _state.value.isPro
-            _state.update {
-                it.copy(
-                    banner = if (pro) {
-                        "Pro is active on this device."
-                    } else {
-                        "That link opened the app. No active Pro subscription is linked to this device yet."
-                    },
-                    showUpgrade = !pro,
-                )
+            entitlementGate.withLock {
+                hydrate()
+                if (session != null) {
+                    withContext(Dispatchers.IO) { store.writeSessionId(session) }
+                }
+                _state.update { it.copy(banner = "Confirming Pro…", showUpgrade = false) }
+                refreshEntitlement(force = true, sessionId = session)
+                val pro = _state.value.isPro
+                _state.update {
+                    it.copy(
+                        banner = if (pro) {
+                            "Pro is unlocked."
+                        } else {
+                            "Pro isn't active yet. In Settings, restore with the email from your Stripe receipt."
+                        },
+                        showUpgrade = false,
+                    )
+                }
             }
         }
     }
@@ -105,26 +117,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectPlan(plan: Plan) = _state.update { it.copy(plan = plan) }
 
+    fun setProEmail(email: String) = _state.update { it.copy(proEmail = email.take(200)) }
+
     fun markCheckoutStarted() {
         awaitingCheckout = true
     }
 
-    fun checkoutUrl(): String? = BillingConfig.purchaseUrl(_state.value.userId, _state.value.plan)
+    fun checkoutUrl(plan: Plan): String? {
+        _state.update { it.copy(plan = plan) }
+        return BillingConfig.checkoutUrl(_state.value.userId, plan, _state.value.proEmail)
+    }
 
     fun restore() {
+        val typed = _state.value.proEmail.trim()
+        if (typed.isNotEmpty() && !isCheckoutEmail(typed)) {
+            _state.update { it.copy(banner = "Enter the email from your Stripe receipt.") }
+            return
+        }
+        val explicitEmail = typed.takeIf { isCheckoutEmail(it) }
         viewModelScope.launch {
-            _state.update { it.copy(restoring = true) }
-            refreshEntitlement(force = true)
-            val pro = _state.value.isPro
-            _state.update {
-                it.copy(
-                    restoring = false,
-                    banner = if (pro) {
-                        "Pro is active on this device."
-                    } else {
-                        "No active subscription is linked to this device yet. Open the redemption link in your receipt email and it will return here."
-                    },
-                )
+            entitlementGate.withLock {
+                _state.update { it.copy(restoring = true) }
+                refreshEntitlement(force = true, email = explicitEmail, emailOverride = true)
+                val pro = _state.value.isPro
+                _state.update {
+                    it.copy(
+                        restoring = false,
+                        showUpgrade = if (pro) false else it.showUpgrade,
+                        banner = when {
+                            pro && explicitEmail != null -> "Purchase restored. Pro is unlocked."
+                            pro -> "Pro is unlocked."
+                            explicitEmail != null -> "No active Pro subscription was found for that email."
+                            else -> "No active subscription is linked to this device yet. Enter the email from your Stripe receipt."
+                        },
+                    )
+                }
             }
         }
     }
@@ -221,31 +248,83 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val alerts = withContext(Dispatchers.IO) { store.alertsEnabled() }
         baseline = withContext(Dispatchers.IO) { store.readBaseline() }
         val cached = withContext(Dispatchers.IO) { store.readEntitlement() }
+        val email = withContext(Dispatchers.IO) { store.readCheckoutEmail().orEmpty() }
+        val session = withContext(Dispatchers.IO) { store.readSessionId() }
+        if (session != null) pendingSessionId = session
         val optimistic = EntitlementPolicy.offlinePro(cached, System.currentTimeMillis())
         hydrated = true
-        _state.update { it.copy(userId = id, watchlist = watch, alertsEnabled = alerts, isPro = optimistic) }
+        _state.update {
+            it.copy(
+                userId = id,
+                watchlist = watch,
+                alertsEnabled = alerts,
+                isPro = optimistic,
+                proEmail = it.proEmail.ifBlank { email },
+            )
+        }
     }
 
-    private suspend fun refreshEntitlement(force: Boolean, redemption: Redemption? = null) {
+    /**
+     * @param emailOverride true on Restore: send [email] only (null checks this device's id).
+     * Background checks also send a stored receipt email and the last checkout session.
+     */
+    private suspend fun refreshEntitlement(
+        force: Boolean,
+        email: String? = null,
+        sessionId: String? = null,
+        emailOverride: Boolean = false,
+    ) {
         hydrate()
         val now = System.currentTimeMillis()
         val cached = withContext(Dispatchers.IO) { store.readEntitlement() }
-        if (!force && redemption == null && EntitlementPolicy.freshEnough(cached, now)) {
+        if (!force && !emailOverride && EntitlementPolicy.freshEnough(cached, now)) {
             _state.update { it.copy(isPro = cached?.pro == true) }
             return
         }
         val userId = _state.value.userId
-        val read = try {
+        if (!isAppUserId(userId)) {
+            _state.update { it.copy(isPro = EntitlementPolicy.offlinePro(cached, now)) }
+            return
+        }
+        val storedEmail = withContext(Dispatchers.IO) { store.readCheckoutEmail() }
+        val storedSession = withContext(Dispatchers.IO) { store.readSessionId() }
+        val requestEmail = if (emailOverride) {
+            email?.trim()?.takeIf { isCheckoutEmail(it) }
+        } else {
+            email?.trim()?.takeIf { isCheckoutEmail(it) } ?: storedEmail
+        }
+        val requestSession = if (emailOverride) {
+            sessionId?.trim()?.takeIf { isCheckoutSessionId(it) }
+        } else {
+            sessionId?.trim()?.takeIf { isCheckoutSessionId(it) }
+                ?: pendingSessionId?.takeIf { isCheckoutSessionId(it) }
+                ?: storedSession
+        }
+        if (requestSession != null) pendingSessionId = requestSession
+        val result = try {
             withContext(Dispatchers.IO) {
-                entitlements.check(userId, redemption?.token, redemption?.redeemUrl)
+                entitlements.check(userId, requestEmail, requestSession)
             }
         } catch (_: Exception) {
-            EntitlementRead.Unreadable
+            StatusCheck(EntitlementRead.Unreadable, null)
         }
-        when (read) {
+        when (result.read) {
             EntitlementRead.Pro -> {
-                withContext(Dispatchers.IO) { store.writeEntitlement(true, now) }
-                _state.update { it.copy(isPro = true) }
+                val confirmedEmail = result.details?.email
+                    ?: requestEmail?.takeIf { emailOverride && isCheckoutEmail(it) }
+                withContext(Dispatchers.IO) {
+                    store.writeEntitlement(true, now)
+                    if (confirmedEmail != null) store.writeCheckoutEmail(confirmedEmail)
+                    if (requestSession != null) store.writeSessionId(requestSession)
+                }
+                _state.update { current ->
+                    val nextEmail = when {
+                        confirmedEmail == null -> current.proEmail
+                        emailOverride || current.proEmail.isBlank() || current.proEmail == storedEmail -> confirmedEmail
+                        else -> current.proEmail
+                    }
+                    current.copy(isPro = true, proEmail = nextEmail)
+                }
             }
             EntitlementRead.NotPro -> {
                 withContext(Dispatchers.IO) { store.writeEntitlement(false, now) }

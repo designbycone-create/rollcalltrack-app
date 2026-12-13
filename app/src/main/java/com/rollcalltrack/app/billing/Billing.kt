@@ -12,128 +12,151 @@ import com.rollcalltrack.app.data.encodeWatch
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.time.Instant
 import java.util.UUID
 
 /**
- * Single place that turns BuildConfig billing fields into behavior.
+ * Live Pro billing. Stripe Checkout and entitlement live on the
+ * rollcalltrack.com Worker. This app does not ship Play Billing, AdMob,
+ * or an AdSense SDK.
  *
- * Checkout URL shape (identified user):
- *   https://pay.rev.cat/<PRODUCTION_TOKEN>/<app_user_id>?package_id=&metadata[plan]=
+ * Checkout (Chrome Custom Tabs):
+ *   GET {origin}/pro/checkout?plan=monthly|yearly&app_user_id=&email=
  *
- * The token is a placeholder until Stripe is connected in RevenueCat and a
- * production Web Purchase Link exists. Sandbox tokens are rejected so a test
- * URL can never ship as the live checkout. See app/build.gradle.kts.
+ * Return from the welcome page:
+ *   rollcalltrack://pro/activate?session_id=cs_...
+ *
+ * Entitlement:
+ *   GET {origin}/api/pro/status?app_user_id=&email=&session_id=
+ *   {"active":true,"status":"active","plan":"yearly","email":"..."}
  */
 object BillingConfig {
-    const val PLACEHOLDER_TOKEN = "REPLACE_WITH_REVENUECAT_WEB_PURCHASE_LINK_TOKEN"
     const val MONTHLY_PRICE = "\$1.99"
-    const val ANNUAL_PRICE = "\$19.99"
-    const val ANNUAL_SAVE = "Save 16%"
+    const val YEARLY_PRICE = "\$19.99"
+    const val YEARLY_SAVE = "Save 16%"
 
     val siteOrigin: String = BuildConfig.SITE_ORIGIN
-    val entitlementUrl: String = BuildConfig.ENTITLEMENT_URL
-    val purchaseToken: String = BuildConfig.WEB_PURCHASE_TOKEN
-    val redemptionScheme: String = BuildConfig.REDEMPTION_SCHEME
-    val monthlyPackageId: String = BuildConfig.MONTHLY_PACKAGE_ID
-    val annualPackageId: String = BuildConfig.ANNUAL_PACKAGE_ID
+    val userAgent: String = "RollCallTrack-Android/${BuildConfig.VERSION_NAME}"
 
-    fun packageIdFor(plan: Plan): String = when (plan) {
-        Plan.Monthly -> monthlyPackageId
-        Plan.Annual -> annualPackageId
-    }
+    val checkoutEndpoint: String get() = siteOrigin.trimEnd('/') + "/pro/checkout"
+    val statusEndpoint: String get() = siteOrigin.trimEnd('/') + "/api/pro/status"
 
-    fun purchaseUrl(userId: String, plan: Plan): String? = PurchaseLinks.url(
-        token = purchaseToken,
-        userId = userId,
-        planKey = plan.key,
-        packageId = packageIdFor(plan),
-    )
-
-    val checkoutReady: Boolean get() = PurchaseLinks.isActiveProductionToken(purchaseToken)
+    fun checkoutUrl(userId: String, plan: Plan, email: String? = null): String? =
+        CheckoutLinks.url(checkoutEndpoint, userId, plan.key, email)
 }
 
 enum class Plan(val key: String, val eyebrow: String, val price: String, val period: String, val save: String?) {
-    Monthly("monthly", "MONTHLY", BillingConfig.MONTHLY_PRICE, "/ month", null),
-    Annual("annual", "ANNUAL", BillingConfig.ANNUAL_PRICE, "/ year", BillingConfig.ANNUAL_SAVE),
+    Monthly("monthly", "MONTHLY", BillingConfig.MONTHLY_PRICE, "/ mo", null),
+    Yearly("yearly", "YEARLY", BillingConfig.YEARLY_PRICE, "/ yr", BillingConfig.YEARLY_SAVE),
 }
 
 fun renewalLine(plan: Plan): String = when (plan) {
     Plan.Monthly -> "Renews monthly at \$1.99 until cancelled"
-    Plan.Annual -> "Renews yearly at \$19.99 until cancelled"
+    Plan.Yearly -> "Renews yearly at \$19.99 until cancelled"
 }
 
-object PurchaseLinks {
-    private val tokenShape = Regex("^[A-Za-z0-9_-]{6,128}$")
+fun checkoutButtonLabel(plan: Plan): String = when (plan) {
+    Plan.Monthly -> "Monthly · \$1.99/mo"
+    Plan.Yearly -> "Yearly · \$19.99/yr · Save 16%"
+}
 
-    fun isActiveProductionToken(token: String): Boolean {
-        val value = token.trim()
-        if (value.isEmpty()) return false
-        if (value == BillingConfig.PLACEHOLDER_TOKEN) return false
-        if (value.contains("REPLACE_WITH", ignoreCase = true)) return false
-        if (value.contains("sandbox", ignoreCase = true)) return false
-        if (value.startsWith("test_", ignoreCase = true)) return false
-        if (value.contains("://")) return false
-        return tokenShape.matches(value)
-    }
+private val APP_USER_ID = Regex("^[A-Za-z0-9_-]{1,200}$")
+private val SESSION_ID = Regex("^cs_[A-Za-z0-9_]{1,220}$")
 
+fun isAppUserId(value: String): Boolean = APP_USER_ID.matches(value)
+
+fun isCheckoutSessionId(value: String): Boolean = SESSION_ID.matches(value)
+
+/** Loose check for a receipt address. Rejects blanks and strings that are not an email. */
+fun isCheckoutEmail(value: String): Boolean {
+    val email = value.trim()
+    if (email.length !in 3..200) return false
+    if (email.any { it.isWhitespace() || it == '%' || it == '&' || it == '?' }) return false
+    val at = email.indexOf('@')
+    if (at <= 0 || at != email.lastIndexOf('@') || at == email.lastIndex - 1) return false
+    val domain = email.substring(at + 1)
+    val dot = domain.indexOf('.')
+    return dot > 0 && dot < domain.lastIndex
+}
+
+object CheckoutLinks {
     /**
-     * Returns a production pay.rev.cat URL, or null when checkout must not open.
-     * Null is the "Checkout activating soon" state.
+     * Production checkout URL, or null when [userId] or [planKey] cannot be sent.
+     * [userId] must match the Worker rule `[A-Za-z0-9_-]{1,200}` and is form-encoded.
      */
-    fun url(token: String, userId: String, planKey: String, packageId: String): String? {
-        if (!isActiveProductionToken(token)) return null
-        if (userId.isBlank()) return null
-        val base = "https://pay.rev.cat/${token.trim()}/${encode(userId)}"
-        val query = buildList {
-            val pkg = packageId.trim()
-            if (pkg.isNotEmpty() && !pkg.contains("REPLACE", ignoreCase = true)) {
-                add("package_id=${encode(pkg)}")
-            }
-            add("metadata[plan]=${encode(planKey)}")
-        }.joinToString("&")
-        return "$base?$query"
+    fun url(base: String, userId: String, planKey: String, email: String? = null): String? {
+        val root = base.trim().substringBefore("?")
+        if (!root.startsWith("https://")) return null
+        if (planKey != "monthly" && planKey != "yearly") return null
+        if (!isAppUserId(userId)) return null
+        val parts = mutableListOf(
+            "plan=${encode(planKey)}",
+            "app_user_id=${encode(userId)}",
+        )
+        val mail = email?.trim()?.takeIf { isCheckoutEmail(it) }
+        if (mail != null) parts += "email=${encode(mail)}"
+        return "$root?${parts.joinToString("&")}"
     }
 }
 
-data class Redemption(
-    val scheme: String,
-    val token: String?,
-    val redeemUrl: String?,
-    val appUserId: String?,
-)
+/** Deep link fired by the welcome page after Stripe Checkout. */
+data class ProActivation(val sessionId: String?)
 
-fun parseRedemption(url: String): Redemption? {
+fun parseProActivation(url: String): ProActivation? {
     val uri = try {
         java.net.URI(url.trim())
     } catch (_: Exception) {
         return null
     }
-    val scheme = uri.scheme?.lowercase() ?: return null
-    if (scheme != "rctrack" && !scheme.startsWith("rc-")) return null
-    val query = queryMap(uri.rawQuery)
-    return Redemption(
-        scheme = scheme,
-        token = query["redemption_token"]?.takeIf { it.isNotBlank() },
-        redeemUrl = query["redeem_url"]?.takeIf { it.isNotBlank() },
-        appUserId = query["app_user_id"]?.takeIf { it.isNotBlank() },
-    )
+    if (!uri.scheme.equals("rollcalltrack", ignoreCase = true)) return null
+    if (!uri.host.equals("pro", ignoreCase = true)) return null
+    val path = uri.path.orEmpty().trimEnd('/').lowercase()
+    if (path != "/activate") return null
+    val raw = queryMap(uri.rawQuery)["session_id"]?.trim().orEmpty()
+    return ProActivation(sessionId = raw.takeIf { isCheckoutSessionId(it) })
 }
 
-fun entitlementRequestUrl(
+fun proStatusRequestUrl(
     base: String,
-    userId: String,
-    redemptionToken: String? = null,
-    redeemUrl: String? = null,
+    appUserId: String? = null,
+    email: String? = null,
+    sessionId: String? = null,
 ): String {
-    require(base.startsWith("https://")) { "Entitlement checks are https only" }
-    val root = base.substringBefore("?")
-    val parts = mutableListOf("app_uid=${encode(userId)}")
-    if (!redemptionToken.isNullOrBlank()) parts += "redemption_token=${encode(redemptionToken)}"
-    if (!redeemUrl.isNullOrBlank() && redeemUrl.startsWith("https://")) {
-        parts += "redeem_url=${encode(redeemUrl)}"
+    val root = base.trim().substringBefore("?")
+    require(root.startsWith("https://")) { "Pro status checks are https only" }
+    val parts = mutableListOf<String>()
+    if (!appUserId.isNullOrBlank() && isAppUserId(appUserId)) {
+        parts += "app_user_id=${encode(appUserId)}"
     }
-    return root + "?" + parts.joinToString("&")
+    val mail = email?.trim()?.takeIf { isCheckoutEmail(it) }
+    if (mail != null) parts += "email=${encode(mail)}"
+    val session = sessionId?.trim()?.takeIf { isCheckoutSessionId(it) }
+    if (session != null) parts += "session_id=${encode(session)}"
+    require(parts.isNotEmpty()) { "Pro status needs app_user_id, email, or session_id" }
+    return "$root?${parts.joinToString("&")}"
+}
+
+data class ProStatus(
+    val active: Boolean,
+    val status: String,
+    val plan: String?,
+    val updatedAt: String?,
+    val email: String?,
+)
+
+/** Parses the Worker JSON. `active` is a boolean. The status word alone does not unlock Pro. */
+fun parseProStatus(body: String): ProStatus? {
+    val trimmed = body.trim().removePrefix("\uFEFF")
+    if (!trimmed.startsWith("{")) return null
+    val active = Regex(""""active"\s*:\s*(true|false)""", RegexOption.IGNORE_CASE).find(trimmed) ?: return null
+    val status = Regex(""""status"\s*:\s*"([^"]+)"""").find(trimmed)?.groupValues?.get(1)?.trim().orEmpty()
+        .ifEmpty { "none" }
+    return ProStatus(
+        active = active.groupValues[1].equals("true", ignoreCase = true),
+        status = status,
+        plan = jsonString(trimmed, "plan"),
+        updatedAt = jsonString(trimmed, "updatedAt"),
+        email = jsonString(trimmed, "email")?.takeIf { isCheckoutEmail(it) },
+    )
 }
 
 sealed interface EntitlementRead {
@@ -142,46 +165,13 @@ sealed interface EntitlementRead {
     data object Unreadable : EntitlementRead
 }
 
-fun interpretEntitlement(code: Int, body: String, now: Instant): EntitlementRead {
-    if (code == 404) return EntitlementRead.NotPro
-    if (code != 200) return EntitlementRead.Unreadable
-    val trimmed = body.trim().removePrefix("\uFEFF")
-    if (trimmed.startsWith("<") || trimmed.startsWith("<!")) return EntitlementRead.Unreadable
-    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return EntitlementRead.Unreadable
-    return if (jsonSaysPro(trimmed, now)) EntitlementRead.Pro else EntitlementRead.NotPro
-}
+data class StatusCheck(val read: EntitlementRead, val details: ProStatus?)
 
-fun jsonSaysPro(body: String, now: Instant): Boolean {
-    val expires = Regex(""""expires_at"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
-    if (expires != null) {
-        val instant = try {
-            Instant.parse(expires)
-        } catch (_: Exception) {
-            null
-        }
-        if (instant != null && !instant.isAfter(now)) return false
-    }
-    fun flag(name: String): Boolean? {
-        val match = Regex(""""$name"\s*:\s*(true|false)""", RegexOption.IGNORE_CASE).find(body) ?: return null
-        return match.groupValues[1].equals("true", ignoreCase = true)
-    }
-    if (flag("pro") == true || flag("active") == true || flag("adfree") == true) return true
-    if (flag("pro") == false || flag("active") == false) return false
-    val list = Regex(""""entitlements"\s*:\s*\[(.*?)]""", RegexOption.DOT_MATCHES_ALL).find(body)
-    if (list != null) {
-        val inner = list.groupValues[1].lowercase()
-        if ("""["']adfree["']""".toRegex().containsMatchIn(inner) ||
-            """["']pro["']""".toRegex().containsMatchIn(inner)
-        ) {
-            return true
-        }
-    }
-    val one = Regex(""""entitlement"\s*:\s*"([^"]+)"""").find(body)
-    if (one != null) {
-        val value = one.groupValues[1].lowercase()
-        if (value == "adfree" || value == "pro") return true
-    }
-    return false
+fun readProStatus(code: Int, body: String): StatusCheck {
+    if (code != 200) return StatusCheck(EntitlementRead.Unreadable, null)
+    val details = parseProStatus(body) ?: return StatusCheck(EntitlementRead.Unreadable, null)
+    val read = if (details.active) EntitlementRead.Pro else EntitlementRead.NotPro
+    return StatusCheck(read, details)
 }
 
 data class CachedEntitlement(val pro: Boolean, val checkedAtEpochMs: Long)
@@ -230,6 +220,24 @@ class SecureStore(context: Context) {
         prefs.edit().putBoolean(KEY_PRO, pro).putLong(KEY_CHECKED, checkedAtEpochMs).commit()
     }
 
+    fun readCheckoutEmail(): String? =
+        prefs.getString(KEY_EMAIL, null)?.trim()?.takeIf { isCheckoutEmail(it) }
+
+    fun writeCheckoutEmail(email: String) {
+        val clean = email.trim()
+        if (!isCheckoutEmail(clean)) return
+        prefs.edit().putString(KEY_EMAIL, clean).commit()
+    }
+
+    fun readSessionId(): String? =
+        prefs.getString(KEY_SESSION, null)?.trim()?.takeIf { isCheckoutSessionId(it) }
+
+    fun writeSessionId(sessionId: String) {
+        val clean = sessionId.trim()
+        if (!isCheckoutSessionId(clean)) return
+        prefs.edit().putString(KEY_SESSION, clean).commit()
+    }
+
     fun readWatchlist(): List<WatchItem> = decodeWatch(prefs.getString(KEY_WATCH, "").orEmpty())
 
     fun writeWatchlist(items: List<WatchItem>) {
@@ -257,6 +265,8 @@ class SecureStore(context: Context) {
         private const val KEY_USER = "app_user_id"
         private const val KEY_PRO = "entitlement_pro"
         private const val KEY_CHECKED = "entitlement_checked_at"
+        private const val KEY_EMAIL = "checkout_email"
+        private const val KEY_SESSION = "checkout_session_id"
         private const val KEY_WATCH = "watchlist"
         private const val KEY_ALERTS = "alerts_enabled"
         private const val KEY_BASELINE = "alert_baseline"
@@ -289,15 +299,15 @@ class SecureStore(context: Context) {
 class EntitlementClient(
     private val client: HttpsClient = HttpsClient(),
 ) {
-    fun check(userId: String, redemptionToken: String?, redeemUrl: String?): EntitlementRead {
-        val url = entitlementRequestUrl(
-            base = BillingConfig.entitlementUrl,
-            userId = userId,
-            redemptionToken = redemptionToken,
-            redeemUrl = redeemUrl,
+    fun check(userId: String, email: String?, sessionId: String?): StatusCheck {
+        val url = proStatusRequestUrl(
+            base = BillingConfig.statusEndpoint,
+            appUserId = userId,
+            email = email,
+            sessionId = sessionId,
         )
         val response = client.get(url)
-        return interpretEntitlement(response.code, response.body, Instant.now())
+        return readProStatus(response.code, response.body)
     }
 }
 
@@ -313,7 +323,7 @@ class HttpsClient {
                 readTimeout = 15_000
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/json, text/plain")
-                setRequestProperty("User-Agent", "RollCallTrack/1.0 (Android; com.rollcalltrack.app)")
+                setRequestProperty("User-Agent", BillingConfig.userAgent)
             }
             try {
                 val code = connection.responseCode
@@ -337,6 +347,11 @@ class HttpsClient {
 }
 
 data class HttpResult(val code: Int, val body: String)
+
+private fun jsonString(body: String, name: String): String? {
+    val match = Regex(""""$name"\s*:\s*"([^"]*)"""").find(body) ?: return null
+    return match.groupValues[1].trim().takeIf { it.isNotEmpty() }
+}
 
 private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
 

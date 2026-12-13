@@ -1,11 +1,14 @@
 package com.rollcalltrack.app
 
+import com.rollcalltrack.app.billing.CheckoutLinks
 import com.rollcalltrack.app.billing.EntitlementPolicy
 import com.rollcalltrack.app.billing.EntitlementRead
-import com.rollcalltrack.app.billing.PurchaseLinks
-import com.rollcalltrack.app.billing.entitlementRequestUrl
-import com.rollcalltrack.app.billing.interpretEntitlement
-import com.rollcalltrack.app.billing.parseRedemption
+import com.rollcalltrack.app.billing.Plan
+import com.rollcalltrack.app.billing.checkoutButtonLabel
+import com.rollcalltrack.app.billing.parseProActivation
+import com.rollcalltrack.app.billing.parseProStatus
+import com.rollcalltrack.app.billing.proStatusRequestUrl
+import com.rollcalltrack.app.billing.readProStatus
 import com.rollcalltrack.app.data.Chamber
 import com.rollcalltrack.app.data.FeedParsers
 import com.rollcalltrack.app.data.Outcome
@@ -29,7 +32,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.Instant
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 
 class LogicTest {
@@ -93,50 +97,84 @@ class LogicTest {
     }
 
     @Test
-    fun purchaseLinkRefusesPlaceholderAndSandbox() {
-        val user = "11111111-1111-4111-8111-111111111111"
-        assertNull(PurchaseLinks.url("REPLACE_WITH_REVENUECAT_WEB_PURCHASE_LINK_TOKEN", user, "monthly", ""))
-        assertNull(PurchaseLinks.url("sandbox_abc123", user, "monthly", ""))
-        assertNull(PurchaseLinks.url("test_token", user, "annual", ""))
-        assertNull(PurchaseLinks.url("https://pay.rev.cat/abc", user, "monthly", ""))
-        assertFalse(PurchaseLinks.isActiveProductionToken("rc_sandbox_123456"))
-        val url = PurchaseLinks.url("prodToken123", user, "monthly", "")
-        assertEquals("https://pay.rev.cat/prodToken123/$user?metadata[plan]=monthly", url)
-        val withPackage = PurchaseLinks.url("prodToken123", user, "annual", "\$rc_annual")
-        assertNotNull(withPackage)
-        assertTrue(withPackage!!.startsWith("https://pay.rev.cat/"))
-        assertTrue(withPackage.contains("package_id="))
-        assertFalse(withPackage.contains("sandbox"))
+    fun checkoutUrlsEncodePlanAndUser() {
+        val user = "User_ID-42"
+        val base = "https://rollcalltrack.com/pro/checkout"
+        val encodedUser = URLEncoder.encode(user, StandardCharsets.UTF_8.name())
+        val monthly = CheckoutLinks.url(base, user, "monthly", null)
+        assertEquals("$base?plan=monthly&app_user_id=$encodedUser", monthly)
+        assertEquals("monthly", Plan.Monthly.key)
+        assertEquals("Monthly · \$1.99/mo", checkoutButtonLabel(Plan.Monthly))
+        val yearly = CheckoutLinks.url(base, user, "yearly", "ada+tag@rollcall.test")
+        assertEquals(
+            "$base?plan=yearly&app_user_id=$encodedUser&email=ada%2Btag%40rollcall.test",
+            yearly,
+        )
+        assertEquals("yearly", Plan.Yearly.key)
+        assertTrue(checkoutButtonLabel(Plan.Yearly).contains("Save 16%"))
+        assertTrue(yearly!!.contains("plan=yearly"))
+        assertNull(CheckoutLinks.url(base, "not a user", "monthly", null))
+        assertNull(CheckoutLinks.url(base, user, "annual", null))
+        assertNull(CheckoutLinks.url("http://rollcalltrack.com/pro/checkout", user, "monthly", null))
     }
 
     @Test
-    fun redemptionAndEntitlementContract() {
-        val link = parseRedemption("rc-3fbf200a7c://redeem_web_purchase?redemption_token=abc%2B1")
-        assertEquals("abc+1", link?.token)
-        assertEquals("rc-3fbf200a7c", link?.scheme)
-        val success = parseRedemption("rctrack://purchase?app_user_id=u1&redeem_url=https%3A%2F%2Fpay.rev.cat%2Fx")
-        assertEquals("https://pay.rev.cat/x", success?.redeemUrl)
-        assertNull(parseRedemption("https://example.com/nope"))
-        val endpoint = entitlementRequestUrl(
-            "https://rollcalltrack.com/api/entitlement",
-            "user-1",
-            "tok",
-            "https://pay.rev.cat/redeem",
+    fun activationDeepLinkParsesSession() {
+        val link = parseProActivation("rollcalltrack://pro/activate?session_id=cs_live_abc123")
+        assertEquals("cs_live_abc123", link?.sessionId)
+        val encoded = parseProActivation("rollcalltrack://pro/activate?session_id=cs_live_abc%5F2")
+        assertEquals("cs_live_abc_2", encoded?.sessionId)
+        val bare = parseProActivation("rollcalltrack://pro/activate")
+        assertNotNull(bare)
+        assertNull(bare?.sessionId)
+        val ignored = parseProActivation("rollcalltrack://pro/activate?session_id=not-a-session")
+        assertNotNull(ignored)
+        assertNull(ignored?.sessionId)
+        assertNull(parseProActivation("https://rollcalltrack.com/pro/welcome?session_id=cs_live_abc123"))
+        assertNull(parseProActivation("rollcalltrack://billing/activate?session_id=cs_live_abc123"))
+        assertNull(parseProActivation("rctrack://pro/activate?session_id=cs_live_abc123"))
+    }
+
+    @Test
+    fun proStatusJsonReadsActiveAndEmail() {
+        val active = parseProStatus(
+            """{"active":true,"status":"active","plan":"yearly","updatedAt":"2026-12-13T00:00:00Z","email":"ada@rollcall.test"}""",
         )
-        assertTrue(endpoint.startsWith("https://rollcalltrack.com/api/entitlement?"))
-        assertTrue(endpoint.contains("app_uid=user-1"))
-        assertTrue(endpoint.contains("redemption_token=tok"))
-        val now = Instant.parse("2026-12-13T00:00:00Z")
-        assertEquals(EntitlementRead.Pro, interpretEntitlement(200, """{"pro":true,"entitlement":"adfree"}""", now))
-        assertEquals(EntitlementRead.NotPro, interpretEntitlement(200, """{"pro":false}""", now))
+        assertNotNull(active)
+        assertTrue(active!!.active)
+        assertEquals("active", active.status)
+        assertEquals("yearly", active.plan)
+        assertEquals("2026-12-13T00:00:00Z", active.updatedAt)
+        assertEquals("ada@rollcall.test", active.email)
+        val trialing = readProStatus(200, """{"active": true, "status": "trialing", "email": "a@b.co"}""")
+        assertEquals(EntitlementRead.Pro, trialing.read)
+        assertEquals("a@b.co", trialing.details?.email)
+        val inactive = parseProStatus("""{"active":false,"status":"none"}""")
+        assertNotNull(inactive)
+        assertFalse(inactive!!.active)
+        assertNull(inactive.email)
+        assertEquals(EntitlementRead.NotPro, readProStatus(200, """{"active":false,"status":"canceled"}""").read)
         assertEquals(
             EntitlementRead.NotPro,
-            interpretEntitlement(200, """{"pro":true,"expires_at":"2026-01-01T00:00:00Z"}""", now),
+            readProStatus(200, """{"active":false,"status":"active"}""").read,
         )
-        assertEquals(EntitlementRead.Pro, interpretEntitlement(200, """{"entitlements":["adfree"]}""", now))
-        assertEquals(EntitlementRead.Unreadable, interpretEntitlement(403, "<html>challenge</html>", now))
-        assertEquals(EntitlementRead.Unreadable, interpretEntitlement(200, "<!DOCTYPE html><html></html>", now))
-        assertEquals(EntitlementRead.NotPro, interpretEntitlement(404, "", now))
+        assertEquals(EntitlementRead.Unreadable, readProStatus(200, """{"status":"active"}""").read)
+        assertEquals(EntitlementRead.Unreadable, readProStatus(500, """{"active":true}""").read)
+        assertEquals(EntitlementRead.Unreadable, readProStatus(200, "<!DOCTYPE html><html></html>").read)
+        val endpoint = proStatusRequestUrl(
+            "https://rollcalltrack.com/api/pro/status",
+            "user_1",
+            "ada@rollcall.test",
+            "cs_live_abc",
+        )
+        assertEquals(
+            "https://rollcalltrack.com/api/pro/status?app_user_id=user_1&email=ada%40rollcall.test&session_id=cs_live_abc",
+            endpoint,
+        )
+        assertEquals(
+            "https://rollcalltrack.com/api/pro/status?email=ada%40rollcall.test",
+            proStatusRequestUrl("https://rollcalltrack.com/api/pro/status", email = "ada@rollcall.test"),
+        )
     }
 
     @Test
