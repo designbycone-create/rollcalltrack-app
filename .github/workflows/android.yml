@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+# A branch push and its pull request otherwise start two builds and both
+# hammer Maven Central. Keep one; cancel the older run.
+concurrency:
+  group: android-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -43,4 +49,22 @@ jobs:
           set -o pipefail
           "$SM" --install "platforms;android-35" "build-tools;35.0.0"
       - name: Unit tests and lint
-        run: chmod +x ./gradlew && ./gradlew testDebugUnitTest lintDebug --stacktrace
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          log="$(mktemp)"
+          for attempt in 1 2 3; do
+            set +e
+            ./gradlew testDebugUnitTest lintDebug --stacktrace 2>&1 | tee "$log"
+            code="${PIPESTATUS[0]}"
+            set -e
+            if [ "$code" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -q "status code 429" "$log"; then
+              echo "Gradle failed (exit ${code})."
+              exit "$code"
+            fi
+            echo "Maven Central returned HTTP 429. Retrying in 30s (attempt ${attempt}/3)."
+            sleep 30
+          done
