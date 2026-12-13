@@ -1,0 +1,26 @@
+name: Publish release v1.0.0
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      SRC_URL: https://files.catbox.moe/9wrz46.apk
+      EXPECTED_SHA256: 26fe78f1ddeed232e603d513119af6d4ae1bcaf2cf1de55730ef4ab8930fb7af
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify APK
+        run: |
+          curl -fsSL --retry 3 -o RollCallTrack.apk "$SRC_URL"
+          echo "$EXPECTED_SHA256  RollCallTrack.apk" | sha256sum -c -
+          sha256sum RollCallTrack.apk > RollCallTrack.apk.sha256
+          ls -l RollCallTrack.apk
+      - name: Create release
+        run: |
+          gh release create v1.0.0 RollCallTrack.apk RollCallTrack.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target main \
+            --title "RollCallTrack v1.0.0" \
+            --notes-file RELEASE_NOTES_v1.0.0.md --latest
