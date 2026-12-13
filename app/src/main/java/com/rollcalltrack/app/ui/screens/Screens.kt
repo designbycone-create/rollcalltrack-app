@@ -1,0 +1,595 @@
+package com.rollcalltrack.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.rollcalltrack.app.R
+import com.rollcalltrack.app.billing.BillingConfig
+import com.rollcalltrack.app.data.Member
+import com.rollcalltrack.app.data.PartyFilter
+import com.rollcalltrack.app.data.RollCall
+import com.rollcalltrack.app.data.SearchHit
+import com.rollcalltrack.app.data.Trade
+import com.rollcalltrack.app.data.TradeSide
+import com.rollcalltrack.app.data.WatchItem
+import com.rollcalltrack.app.data.filterTrades
+import com.rollcalltrack.app.data.searchRecord
+import com.rollcalltrack.app.ui.MainTab
+import com.rollcalltrack.app.ui.UiState
+import com.rollcalltrack.app.ui.VotesPill
+import com.rollcalltrack.app.ui.billRows
+import com.rollcalltrack.app.ui.components.OutcomePill
+import com.rollcalltrack.app.ui.components.SectionLabel
+import com.rollcalltrack.app.ui.components.SidePill
+import com.rollcalltrack.app.ui.components.TradeCard
+import com.rollcalltrack.app.ui.components.VoteCard
+import com.rollcalltrack.app.ui.components.civicCard
+import com.rollcalltrack.app.ui.label
+import com.rollcalltrack.app.ui.theme.Civic
+import com.rollcalltrack.app.ui.theme.SerifTitle
+
+@Composable
+fun HomeScreen(state: UiState, onOpen: (String, String) -> Unit, onSave: (RollCall) -> Unit) {
+    val featured = state.senate.firstOrNull() ?: state.house.firstOrNull()
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            SectionLabel("The record")
+            if (featured != null) {
+                VoteCard(featured, state.saved(featured.url), { onOpen(featured.url, featured.title) }) { onSave(featured) }
+            } else if (state.loading) {
+                Quiet("Loading the record…")
+            } else {
+                Quiet(state.errors.firstOrNull() ?: "No roll calls yet.")
+            }
+        }
+        item {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatCard("Senate", state.senate.firstOrNull()?.let { "#${it.number}" } ?: "—", Modifier.weight(1f))
+                StatCard("House", state.house.firstOrNull()?.let { "#${it.number}" } ?: "—", Modifier.weight(1f))
+            }
+        }
+        state.trades.firstOrNull()?.let { trade ->
+            item {
+                SectionLabel("Newest STOCK Act filing")
+                TradeCard(trade) { onOpen(trade.memberUrl, trade.member) }
+            }
+        }
+        item { Spacer(Modifier.height(12.dp)) }
+    }
+}
+
+@Composable
+fun VotesScreen(
+    state: UiState,
+    onPill: (VotesPill) -> Unit,
+    onOpen: (String, String) -> Unit,
+    onSaveVote: (RollCall) -> Unit,
+    onSaveMember: (Member) -> Unit,
+    onTradeSide: (TradeSide) -> Unit,
+    onTradeParty: (PartyFilter) -> Unit,
+    onTradeQuery: (String) -> Unit,
+    onToggleAlerts: () -> Unit,
+    onSeeTrades: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        com.rollcalltrack.app.ui.components.FilterPills(state.pill, onPill)
+        when (state.pill) {
+            VotesPill.Trades -> TradesList(state, onOpen, onSaveMember, onTradeSide, onTradeParty, onTradeQuery, onToggleAlerts)
+            VotesPill.Bills -> BillList(state, onOpen, onSaveVote)
+            else -> RollList(state, onOpen, onSaveVote, onSeeTrades)
+        }
+    }
+}
+
+@Composable
+private fun RollList(
+    state: UiState,
+    onOpen: (String, String) -> Unit,
+    onSave: (RollCall) -> Unit,
+    onSeeTrades: () -> Unit,
+) {
+    val votes = if (state.pill == VotesPill.House) state.house else state.senate
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { SectionLabel("Latest roll calls") }
+        if (votes.isEmpty()) {
+            item { Quiet(if (state.loading) "Loading the record…" else state.errors.firstOrNull() ?: "No roll calls yet.") }
+        }
+        items(votes, key = { it.url }) { roll ->
+            VoteCard(roll, state.saved(roll.url), { onOpen(roll.url, roll.title) }) { onSave(roll) }
+        }
+        state.trades.firstOrNull()?.let { trade ->
+            item {
+                SectionLabel("Newest STOCK Act filing")
+                TradeCard(trade) { onOpen(trade.memberUrl, trade.member) }
+                Text(
+                    "All disclosures",
+                    color = Civic.Navy,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .clickable(role = Role.Button, onClick = onSeeTrades),
+                )
+            }
+        }
+        item { SourceNote(state) }
+    }
+}
+
+@Composable
+private fun BillList(state: UiState, onOpen: (String, String) -> Unit, onSave: (RollCall) -> Unit) {
+    val bills = billRows(state)
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { SectionLabel("Recent bills and measures") }
+        if (bills.isEmpty()) item { Quiet(if (state.loading) "Loading the record…" else "No bills in the latest roll calls.") }
+        items(bills, key = { it.url + it.issue }) { roll ->
+            Column(
+                Modifier
+                    .padding(bottom = 10.dp)
+                    .civicCard()
+                    .clickable { onOpen(roll.url, roll.title) }
+                    .padding(16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(roll.issue, color = Civic.Navy, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    OutcomePill(com.rollcalltrack.app.data.pillLabel(roll.outcome, roll.result), roll.outcome)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(roll.title, style = SerifTitle, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "${roll.chamber.label()} roll call #${roll.number} · ${roll.shortDate}",
+                    color = Civic.Muted,
+                    fontSize = 12.5.sp,
+                )
+            }
+        }
+        item { SourceNote(state) }
+    }
+}
+
+@Composable
+private fun TradesList(
+    state: UiState,
+    onOpen: (String, String) -> Unit,
+    onSaveMember: (Member) -> Unit,
+    onTradeSide: (TradeSide) -> Unit,
+    onTradeParty: (PartyFilter) -> Unit,
+    onTradeQuery: (String) -> Unit,
+    onToggleAlerts: () -> Unit,
+) {
+    val shown = if (state.isPro) {
+        filterTrades(state.trades, state.tradeSide, state.tradeParty, state.tradeQuery)
+    } else {
+        state.trades
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            SectionLabel("STOCK Act filings")
+            AlertRow(state.isPro && state.alertsEnabled, state.unseen.size, onToggleAlerts)
+            if (state.isPro) {
+                FilterRow(state.tradeSide, state.tradeParty, state.tradeQuery, onTradeSide, onTradeParty, onTradeQuery)
+            } else {
+                LockedFilters { onTradeSide(TradeSide.ALL) }
+            }
+            if (state.unseen.isNotEmpty() && state.isPro) {
+                Text(
+                    "${state.unseen.size} new filing${if (state.unseen.size == 1) "" else "s"} since you last looked",
+                    color = Civic.Navy,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+            }
+        }
+        if (shown.isEmpty()) item { Quiet(if (state.loading) "Loading filings…" else "No filings match.") }
+        items(shown, key = { it.identity() }) { trade ->
+            TradeCard(trade) { onOpen(trade.memberUrl, trade.member) }
+        }
+        item {
+            Text(
+                "Amounts are the ranges on each filing, not exact values.",
+                color = Civic.Faint,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            SourceNote(state)
+        }
+    }
+}
+
+@Composable
+fun MembersScreen(state: UiState, onOpen: (String, String) -> Unit, onSave: (Member) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { SectionLabel("Members of Congress") }
+        if (state.members.isEmpty()) {
+            item { Quiet(if (state.loading) "Loading the directory…" else "The directory is temporarily unavailable.") }
+        }
+        items(state.members, key = { it.path }) { member ->
+            Row(
+                Modifier
+                    .padding(bottom = 8.dp)
+                    .civicCard()
+                    .clickable { onOpen(member.url, member.name) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(member.name, color = Civic.Navy, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text(member.detail, color = Civic.Muted, fontSize = 13.sp)
+                }
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clickable(role = Role.Button) { onSave(member) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_bookmark),
+                        if (state.saved(member.url)) "Remove from watchlist" else "Save",
+                        tint = if (state.saved(member.url)) Civic.Navy else Civic.Faint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        item { SourceNote(state) }
+    }
+}
+
+@Composable
+fun FoiaScreen(onOpen: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        SectionLabel("FOIA")
+        Column(Modifier.civicCard().padding(16.dp)) {
+            Text("Public records requests", style = SerifTitle)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Roll Call Track includes a free letter helper for FOIA and state public-records requests. The full helper opens inside the app. Advertising slots on the site are hidden in this view.",
+                color = Civic.Muted,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            )
+            Spacer(Modifier.height(14.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Civic.Navy, RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClick = onOpen)
+                    .padding(vertical = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Open the FOIA letter helper", color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+fun MoreScreen(
+    state: UiState,
+    onUpgrade: () -> Unit,
+    onRestore: () -> Unit,
+    onWatchlist: () -> Unit,
+    onAbout: () -> Unit,
+    onPrivacy: () -> Unit,
+    onTerms: () -> Unit,
+    onMethodology: () -> Unit,
+    onCopyId: () -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            SectionLabel("Pro")
+            Column(Modifier.padding(bottom = 10.dp).civicCard().padding(16.dp)) {
+                Text(
+                    if (state.isPro) "Pro is active" else "Go Ad-Free",
+                    style = SerifTitle,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (state.isPro) {
+                        "Watchlist, trade alerts, advanced filters, and priority refresh are on."
+                    } else {
+                        "\$1.99 a month or \$19.99 a year. The public record stays free."
+                    },
+                    color = Civic.Muted,
+                    fontSize = 14.sp,
+                )
+                if (!state.isPro) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "See plans",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .background(Civic.Navy, RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button, onClick = onUpgrade)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Restore purchase",
+                    color = Civic.Navy,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable(role = Role.Button, onClick = onRestore).padding(vertical = 6.dp),
+                )
+            }
+        }
+        item {
+            MoreRow("Watchlist", "Saved reps and bills") { onWatchlist() }
+            MoreRow("About", "RollCallTrack") { onAbout() }
+            MoreRow("Privacy", "rollcalltrack.com/privacy") { onPrivacy() }
+            MoreRow("Terms", "rollcalltrack.com/terms") { onTerms() }
+            MoreRow("Methodology", "How the record is kept") { onMethodology() }
+        }
+        item {
+            SectionLabel("This device")
+            Column(
+                Modifier
+                    .padding(bottom = 16.dp)
+                    .civicCard()
+                    .clickable(onClick = onCopyId)
+                    .padding(16.dp),
+            ) {
+                Text("Anonymous device ID", color = Civic.Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(state.userId.ifBlank { "Preparing…" }, color = Civic.Navy, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Used only to match a subscription. Tap to copy. Version ${com.rollcalltrack.app.BuildConfig.VERSION_NAME}.",
+                    color = Civic.Faint,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchScreen(state: UiState, onOpen: (String, String) -> Unit, onWebSearch: () -> Unit) {
+    val hits = searchRecord(state.searchQuery, state.senate, state.house, state.members, state.trades)
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (state.searchQuery.trim().length < 2) {
+            item { Quiet("Search votes, members, and filings.") }
+        } else if (hits.isEmpty()) {
+            item { Quiet("Nothing on this device matches. The site search is below.") }
+        }
+        items(hits) { hit ->
+            when (hit) {
+                is SearchHit.Vote -> VoteCard(hit.roll, state.saved(hit.roll.url), { onOpen(hit.roll.url, hit.roll.title) }) {}
+                is SearchHit.Person -> Text(
+                    "${hit.member.name}  ${hit.member.detail}",
+                    color = Civic.Navy,
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .fillMaxWidth()
+                        .clickable { onOpen(hit.member.url, hit.member.name) },
+                )
+                is SearchHit.Filing -> Text(
+                    "${hit.trade.member} · ${hit.trade.asset}",
+                    color = Civic.Navy,
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .fillMaxWidth()
+                        .clickable { onOpen(hit.trade.memberUrl, hit.trade.member) },
+                )
+            }
+        }
+        if (state.searchQuery.isNotBlank()) {
+            item {
+                Text(
+                    "Search rollcalltrack.com",
+                    color = Civic.Navy,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(20.dp).clickable(role = Role.Button, onClick = onWebSearch),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WatchScreen(items: List<WatchItem>, onOpen: (WatchItem) -> Unit, onRemove: (WatchItem) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { SectionLabel("Watchlist") }
+        if (items.isEmpty()) item { Quiet("Nothing saved yet. Bookmark a vote or member.") }
+        items(items, key = { it.key }) { item ->
+            Row(
+                Modifier
+                    .padding(bottom = 8.dp)
+                    .civicCard()
+                    .clickable { onOpen(item) }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(item.title, color = Civic.Navy, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(item.subtitle, color = Civic.Muted, fontSize = 12.5.sp, maxLines = 1)
+                }
+                Text(
+                    "Remove",
+                    color = Civic.Crimson,
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable(role = Role.Button) { onRemove(item) }.padding(8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatCard(label: String, value: String, modifier: Modifier) {
+    Column(
+        modifier
+            .background(Color.White, RoundedCornerShape(16.dp))
+            .border(1.dp, Civic.Line, RoundedCornerShape(16.dp))
+            .padding(14.dp),
+    ) {
+        Text(label.uppercase(), color = Civic.Faint, fontSize = 11.sp, letterSpacing = 1.sp)
+        Text(value, color = Civic.Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun Quiet(text: String) {
+    Text(text, color = Civic.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+}
+
+@Composable
+private fun SourceNote(state: UiState) {
+    val cache = if (state.fromCache) " Showing the saved record." else ""
+    Text(
+        "Source: rollcalltrack.com. House Clerk and Senate records.$cache",
+        color = Civic.Faint,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+    )
+}
+
+@Composable
+private fun MoreRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .padding(bottom = 8.dp)
+            .civicCard()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(title, color = Civic.Navy, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, color = Civic.Muted, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun AlertRow(enabled: Boolean, unseen: Int, onToggle: () -> Unit) {
+    Row(
+        Modifier
+            .padding(bottom = 8.dp)
+            .civicCard()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Trade alerts", color = Civic.Navy, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (unseen > 0) "$unseen new" else "Flag new filings on this device",
+                color = Civic.Muted,
+                fontSize = 12.5.sp,
+            )
+        }
+        Switch(
+            checked = enabled,
+            onCheckedChange = { onToggle() },
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Civic.Navy,
+                checkedThumbColor = Color.White,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun LockedFilters(onClick: () -> Unit) {
+    Row(
+        Modifier
+            .padding(bottom = 8.dp)
+            .civicCard()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_lock), null, tint = Civic.Navy, modifier = Modifier.size(18.dp))
+        Text("  Advanced filters", color = Civic.Navy, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun FilterRow(
+    side: TradeSide,
+    party: PartyFilter,
+    query: String,
+    onSide: (TradeSide) -> Unit,
+    onParty: (PartyFilter) -> Unit,
+    onQuery: (String) -> Unit,
+) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TradeSide.entries.forEach { option ->
+                MiniChip(option.name.lowercase().replaceFirstChar { it.uppercase() }, option == side) { onSide(option) }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PartyFilter.entries.forEach { option ->
+                val label = if (option == PartyFilter.ALL) "All parties" else option.name
+                MiniChip(label, option == party) { onParty(option) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        BasicTextField(
+            value = query,
+            onValueChange = onQuery,
+            singleLine = true,
+            textStyle = TextStyle(color = Civic.Navy, fontSize = 14.sp),
+            cursorBrush = SolidColor(Civic.Navy),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White, RoundedCornerShape(12.dp))
+                .border(1.dp, Civic.Line, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            decorationBox = { inner ->
+                Box {
+                    if (query.isEmpty()) Text("Filter by name or asset", color = Civic.Faint, fontSize = 14.sp)
+                    inner()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MiniChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        color = if (selected) Color.White else Civic.Navy,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .background(if (selected) Civic.Navy else Color.White, RoundedCornerShape(50))
+            .border(1.dp, if (selected) Civic.Navy else Civic.Line, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}
+
+fun site(path: String): String = BillingConfig.siteOrigin.trimEnd('/') + path
