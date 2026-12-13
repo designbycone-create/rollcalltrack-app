@@ -6,6 +6,7 @@ import com.rollcalltrack.app.updates.UpdateOffer
 import com.rollcalltrack.app.data.Member
 import com.rollcalltrack.app.data.PartyFilter
 import com.rollcalltrack.app.data.RollCall
+import com.rollcalltrack.app.data.SavedBill
 import com.rollcalltrack.app.data.Trade
 import com.rollcalltrack.app.data.TradeSide
 import com.rollcalltrack.app.data.WatchItem
@@ -32,6 +33,7 @@ data class UiState(
     val isPro: Boolean = false,
     val userId: String = "",
     val watchlist: List<WatchItem> = emptyList(),
+    val savedBills: List<SavedBill> = emptyList(),
     val alertsEnabled: Boolean = false,
     val unseen: List<Trade> = emptyList(),
     val showUpgrade: Boolean = false,
@@ -57,6 +59,11 @@ data class UiState(
     val updateOffer: UpdateOffer? = null,
 ) {
     fun saved(key: String): Boolean = watchlist.any { it.key == key }
+
+    fun billSaved(key: String): Boolean = savedBills.any { it.key == key }
+
+    fun tracks(url: String): Boolean =
+        saved(url) || savedBills.any { it.url == url || it.key == url }
 
     fun focusedVotes(): List<RollCall> = when (pill) {
         VotesPill.House -> house

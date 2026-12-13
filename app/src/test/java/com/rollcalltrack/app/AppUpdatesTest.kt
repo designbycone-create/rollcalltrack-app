@@ -27,11 +27,11 @@ class AppUpdatesTest {
     private val origin = "https://rollcalltrack.com"
 
     @Test
-    fun buildIdentifiesOneOhTwo() {
-        assertEquals(3, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.2", BuildConfig.VERSION_NAME)
-        assertEquals("RollCallTrack-Android/1.0.2", userAgentFor(BuildConfig.VERSION_NAME))
-        assertEquals("RollCallTrack-Android/1.0.2", BillingConfig.userAgent)
+    fun buildIdentifiesOneOneZero() {
+        assertEquals(4, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.0", BuildConfig.VERSION_NAME)
+        assertEquals("RollCallTrack-Android/1.1.0", userAgentFor(BuildConfig.VERSION_NAME))
+        assertEquals("RollCallTrack-Android/1.1.0", BillingConfig.userAgent)
     }
 
     @Test
@@ -108,12 +108,12 @@ class AppUpdatesTest {
         assertEquals("RollCallTrack-Android/1.0.2", call.userAgent)
         val release = parseLatestRelease(
             """
-            {"versionCode":4,"versionName":"1.0.3","downloadUrl":"https://rollcalltrack.com/app/download","releaseNotes":"Line\nTwo"}
+            {"versionCode":5,"versionName":"1.1.1","downloadUrl":"https://rollcalltrack.com/app/download","releaseNotes":"Line\nTwo"}
             """.trim(),
         )
         assertNotNull(release)
-        assertEquals(4, release!!.versionCode)
-        assertEquals("1.0.3", release.versionName)
+        assertEquals(5, release!!.versionCode)
+        assertEquals("1.1.1", release.versionName)
         assertEquals("https://rollcalltrack.com/app/download", release.downloadUrl)
         assertEquals("Line\nTwo", release.releaseNotes)
         assertTrue(isNewerVersion(release.versionCode, BuildConfig.VERSION_CODE))
@@ -121,13 +121,13 @@ class AppUpdatesTest {
         assertFalse(isNewerVersion(3, 3))
         assertFalse(isNewerVersion(2, 3))
         assertFalse(isNewerVersion(0, 3))
-        val offer = offerFor(release, currentVersionCode = 3, dismissedVersionCode = 0)
-        assertEquals("Update available (v1.0.3) — Tap to download", offer?.label)
+        val offer = offerFor(release, currentVersionCode = 4, dismissedVersionCode = 0)
+        assertEquals("Update available (v1.1.1) — Tap to download", offer?.label)
         assertEquals("Update available (v1.0.3) — Tap to download", updateBannerLabel("v1.0.3"))
-        assertNull(offerFor(release, currentVersionCode = 4, dismissedVersionCode = 0))
-        assertNull(offerFor(release, currentVersionCode = 3, dismissedVersionCode = 4))
-        assertNull(offerFor(release, currentVersionCode = 3, dismissedVersionCode = 5))
-        assertNotNull(offerFor(release, currentVersionCode = 3, dismissedVersionCode = 3))
+        assertNull(offerFor(release, currentVersionCode = 5, dismissedVersionCode = 0))
+        assertNull(offerFor(release, currentVersionCode = 4, dismissedVersionCode = 5))
+        assertNull(offerFor(release, currentVersionCode = 4, dismissedVersionCode = 6))
+        assertNotNull(offerFor(release, currentVersionCode = 4, dismissedVersionCode = 4))
     }
 
     @Test

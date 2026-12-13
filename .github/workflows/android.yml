@@ -55,7 +55,7 @@ jobs:
           log="$(mktemp)"
           for attempt in 1 2 3; do
             set +e
-            ./gradlew testDebugUnitTest lintDebug --stacktrace 2>&1 | tee "$log"
+            ./gradlew testPublicDebugUnitTest testOwnerDebugUnitTest lintPublicDebug --stacktrace 2>&1 | tee "$log"
             code="${PIPESTATUS[0]}"
             set -e
             if [ "$code" -eq 0 ]; then

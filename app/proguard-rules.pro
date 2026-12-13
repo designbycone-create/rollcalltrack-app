@@ -10,3 +10,20 @@
 -dontwarn com.google.errorprone.annotations.RestrictedApi
 -dontwarn javax.annotation.Nullable
 -dontwarn javax.annotation.concurrent.GuardedBy
+
+# FileProvider is named from the manifest and must survive shrinking.
+-keep class androidx.core.content.FileProvider { *; }
+
+# WorkManager instantiates workers by reflection from the class name it stored.
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class com.rollcalltrack.app.alerts.AlertWorker { *; }
+
+# Models written into encrypted prefs. Keep them so a future reader is not broken by renaming.
+-keep class com.rollcalltrack.app.data.SavedBill { *; }
+-keep class com.rollcalltrack.app.data.WatchItem { *; }
+-keep class com.rollcalltrack.app.data.RollCall { *; }
+-keep class com.rollcalltrack.app.data.Trade { *; }
+-keep class com.rollcalltrack.app.data.Member { *; }
+-keep class com.rollcalltrack.app.data.AlertHit { *; }
